@@ -11,7 +11,7 @@ final class Version20261111170000 extends AbstractMigration
 {
     public function getDescription(): string
     {
-        return 'Persist online long narde matches and waiting rooms.';
+        return 'Persist online long narde matches and Block Blast campaign progress.';
     }
 
     public function up(Schema $schema): void
@@ -29,10 +29,15 @@ final class Version20261111170000 extends AbstractMigration
         $this->addSql('CREATE INDEX rest_narde_match_host_idx ON rest_narde_match (host_id, updated_at)');
         $this->addSql('CREATE INDEX rest_narde_match_guest_idx ON rest_narde_match (guest_id, updated_at)');
         $this->addSql('CREATE INDEX rest_narde_match_queue_idx ON rest_narde_match (mode, status, updated_at)');
+        $this->addSql('CREATE TABLE rest_block_blast_campaign (
+            user_id INT PRIMARY KEY REFERENCES "user" (id) ON DELETE CASCADE,
+            completed_level SMALLINT NOT NULL CHECK (completed_level BETWEEN 1 AND 100)
+        )');
     }
 
     public function down(Schema $schema): void
     {
+        $this->addSql('DROP TABLE rest_block_blast_campaign');
         $this->addSql('DROP TABLE rest_narde_match');
     }
 }
