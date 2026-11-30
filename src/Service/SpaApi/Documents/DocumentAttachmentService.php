@@ -7,6 +7,7 @@ namespace App\Service\SpaApi\Documents;
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Document\Document;
 use App\Entity\Document\File;
+use App\Repository\Document\DocumentFileSignatureRepository;
 use App\Repository\Document\FileRepository;
 use App\Service\Document\Convertor\DocxToPdfConvertorService;
 use App\Service\Document\DocumentFileStorage;
@@ -21,6 +22,7 @@ final class DocumentAttachmentService
 
     public function __construct(
         private readonly FileRepository $fileRepository,
+        private readonly DocumentFileSignatureRepository $signatures,
         private readonly DocumentApiPresenter $presenter,
         private readonly EntityManagerInterface $entityManager,
         private readonly DocumentFileStorage $storage,
@@ -117,11 +119,22 @@ final class DocumentAttachmentService
      */
     public function presentFilesForDocument(Document $document): array
     {
-        $rows = [];
+        $files = [];
         foreach ($document->getFiles() as $file) {
             if ($file instanceof File) {
-                $rows[] = $this->presentFile($file);
+                $files[] = $file;
             }
+        }
+
+        $signers = $this->signatures->signerNamesByFile($files);
+        $rows = [];
+        foreach ($files as $file) {
+            $row = $this->presentFile($file);
+            $names = $signers[$file->getId()] ?? [];
+            if ($names !== []) {
+                $row['signers'] = $names;
+            }
+            $rows[] = $row;
         }
 
         return $rows;

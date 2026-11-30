@@ -270,20 +270,8 @@ final class DocumentCommentFileEditorController extends AbstractController
     private function editorConfig(DocumentCommentFile $file, User $user, string $contentUrl, string $callbackUrl, string $key): array
     {
         $ext = $this->officeExt($file) ?? 'docx';
-        $review = $ext === 'docx';
         $customization = ['forcesave' => false];
-        if ($review) {
-            // edit: false — режим нельзя выключить, каждая новая правка с автором.
-            // Принять в нём можно свою правку; чужую OnlyOffice не даёт.
-            $customization['review'] = [
-                'trackChanges' => true,
-                'reviewDisplay' => 'markup',
-                'hoverMode' => true,
-            ];
-        }
-        $permissions = $review
-            ? ['edit' => false, 'review' => true, 'comment' => true]
-            : ['edit' => true, 'review' => false, 'comment' => true];
+        $permissions = ['edit' => true, 'review' => false, 'comment' => true];
         if ($ext === 'xlsx') {
             $permissions['editCommentAuthorOnly'] = true;
             $permissions['deleteCommentAuthorOnly'] = true;
