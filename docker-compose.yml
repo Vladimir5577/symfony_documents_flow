@@ -74,6 +74,8 @@ services:
        - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-}
        - JWT_HEADER=Authorization
        - ALLOW_PRIVATE_IP_ADDRESS=true   # ВАЖНО
+       # Не качать плагины из интернета при старте: сети нет, pluginsmanager крутится и ест ядро.
+       - PLUGINS_ENABLED=false
    networks:
        - project-net
    volumes:

@@ -108,4 +108,24 @@ final class SpaApiError
     public const ACK_STATUS_ALREADY_FINAL = 'ack_status_already_final';
     public const ACK_STATUS_COMMENT_REQUIRED = 'ack_status_comment_required';
     public const ACK_STATUS_INVALID = 'ack_status_invalid';
+
+    // Архив документов (Paperless)
+    public const ARCHIVE_DATE_INVALID = 'archive_date_invalid';
+    public const ARCHIVE_DOCUMENT_NOT_FOUND = 'archive_document_not_found';
+    public const ARCHIVE_DOCUMENT_TYPE_NAME_REQUIRED = 'archive_document_type_name_required';
+    public const ARCHIVE_DOCUMENT_TYPE_NAME_TAKEN = 'archive_document_type_name_taken';
+    public const ARCHIVE_DOCUMENT_TYPE_NOT_FOUND = 'archive_document_type_not_found';
+    public const ARCHIVE_GROUP_NAME_REQUIRED = 'archive_group_name_required';
+    public const ARCHIVE_GROUP_NAME_TAKEN = 'archive_group_name_taken';
+    /** Группы нет или пользователь в ней не состоит — для него это одно и то же. */
+    public const ARCHIVE_GROUP_NOT_FOUND = 'archive_group_not_found';
+    public const ARCHIVE_MEMBER_EXISTS = 'archive_member_exists';
+    public const ARCHIVE_MEMBER_NOT_FOUND = 'archive_member_not_found';
+    public const ARCHIVE_ROLE_INVALID = 'archive_role_invalid';
+    public const ARCHIVE_TAG_NAME_REQUIRED = 'archive_tag_name_required';
+    public const ARCHIVE_TITLE_REQUIRED = 'archive_title_required';
+    /** Paperless недоступен или ответил неожиданно (502). */
+    public const ARCHIVE_UNAVAILABLE = 'archive_unavailable';
+    /** Paperless отклонил данные (400), подробности в details. */
+    public const ARCHIVE_VALIDATION_FAILED = 'archive_validation_failed';
 }

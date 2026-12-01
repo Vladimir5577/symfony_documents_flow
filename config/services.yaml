@@ -103,5 +103,10 @@ services:
             $apiUrl: '%don_snab_api_url%'
             $apiKey: '%don_snab_api_key%'
 
+    App\Service\Archive\PaperlessClient:
+        arguments:
+            $baseUrl: '%env(PAPERLESS_URL)%'
+            $adminToken: '%env(PAPERLESS_ADMIN_TOKEN)%'
+
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
