@@ -350,8 +350,6 @@ final class DocumentFileEditorController extends AbstractController
     private function editorConfig(Document $document, File $file, User $user, bool $edit, string $contentUrl, ?string $callbackUrl, string $key): array
     {
         $ext = $this->officeExt($file) ?? 'docx';
-        // Рецензирование только у Word: в xlsx OnlyOffice не оставляет автора ячейки.
-        $review = $edit && $ext === 'docx';
         $editorConfig = [
             'lang' => 'ru',
             'mode' => $edit ? 'edit' : 'view',
@@ -363,29 +361,14 @@ final class DocumentFileEditorController extends AbstractController
             // Строгий режим прячет чужие правки до своего Save, выбор запоминает браузер.
             $editorConfig['coEditing'] = ['mode' => 'fast', 'change' => false];
         }
-        if ($ext === 'docx') {
-            // edit: false — режим нельзя выключить, каждая новая правка с автором.
-            // Принять в нём можно свою правку; чужую OnlyOffice не даёт.
-            // trackChanges не шлём зрителю: false выключает рецензирование целиком.
-            $reviewUi = [
-                'reviewDisplay' => 'markup',
-                'hoverMode' => true,
-            ];
-            if ($review) {
-                $reviewUi['trackChanges'] = true;
-            }
-            $editorConfig['customization']['review'] = $reviewUi;
-        }
         if ($callbackUrl !== null) {
             $editorConfig['callbackUrl'] = $callbackUrl;
         }
 
         $presented = $this->attachments->presentFile($file);
-        $permissions = match (true) {
-            $review => ['edit' => false, 'review' => true, 'comment' => true],
-            $edit => ['edit' => true, 'review' => false, 'comment' => true],
-            default => ['edit' => false, 'review' => false, 'comment' => false],
-        };
+        $permissions = $edit
+            ? ['edit' => true, 'review' => false, 'comment' => true]
+            : ['edit' => false, 'review' => false, 'comment' => false];
         if ($ext === 'xlsx' && $permissions['comment']) {
             $permissions['editCommentAuthorOnly'] = true;
             $permissions['deleteCommentAuthorOnly'] = true;
