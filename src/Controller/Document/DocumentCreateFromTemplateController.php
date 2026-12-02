@@ -2,6 +2,7 @@
 
 namespace App\Controller\Document;
 
+use App\Controller\SpaApi\DocumentsFlow\DocumentFileEditorController;
 use App\Repository\Document\DocumentRepository;
 use App\Service\Document\Convertor\DocxToPdfConvertorService;
 use App\Service\Document\FileUploadService;
@@ -79,7 +80,6 @@ final class DocumentCreateFromTemplateController extends AbstractController
         Request $request,
         #[Autowire('%private_upload_dir_documents_originals%')] string $originalsDir,
         #[Autowire('%private_upload_dir_documents_templates%')] string $templatesDir,
-        #[Autowire('%onlyoffice_document_server_url%')] string $onlyofficeDocumentServerUrl,
     ): Response {
         $documentId = $request->query->getInt('id') ?: null;
         $requestedFilename = $request->query->get('filename');
@@ -107,7 +107,6 @@ final class DocumentCreateFromTemplateController extends AbstractController
             'documentFileUrl' => $documentFileUrl,
             'documentId' => $documentId,
             'fromTemplate' => $fromTemplate,
-            'onlyofficeDocumentServerUrl' => $onlyofficeDocumentServerUrl,
         ]);
     }
 
@@ -208,7 +207,6 @@ final class DocumentCreateFromTemplateController extends AbstractController
     public function saveDocx(
         Request $request,
         DocxToPdfConvertorService $docxToPdfConvertorService,
-        #[Autowire('%onlyoffice_document_server_url%')] string $onlyofficeDocumentServerUrl,
     ): JsonResponse
     {
         $data = json_decode($request->getContent(), true);
@@ -232,12 +230,8 @@ final class DocumentCreateFromTemplateController extends AbstractController
         // чтобы файл «на диске» обновлялся при автосохранении
         $targetPath = $this->getParameter('private_upload_dir_documents_originals') . '/' . $filename;
 
-        // ⚡ Заменяем localhost на onlyoffice для Docker-сети
-        // $url = str_replace('localhost:8081', 'onlyoffice:80', $data['url']);
-
-        // ⚡ Заменяем публичный URL OnlyOffice на внутренний Docker-хост
-        $url = str_replace($onlyofficeDocumentServerUrl, 'http://onlyoffice:80', $data['url']);
-        $fileContent = @file_get_contents($url);
+        $url = DocumentFileEditorController::internalDownloadUrl((string) $data['url']);
+        $fileContent = $url !== null ? @file_get_contents($url) : false;
 
         if ($fileContent === false) {
 //            file_put_contents('./onlyoffice_error.log', date('Y-m-d H:i:s') . " - Failed to download file from URL: {$url}\n", FILE_APPEND);

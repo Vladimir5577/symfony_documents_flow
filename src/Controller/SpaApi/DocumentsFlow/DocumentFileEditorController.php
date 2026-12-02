@@ -91,8 +91,6 @@ final class DocumentFileEditorController extends AbstractController
         private readonly CacheItemPoolInterface $cache,
         #[Autowire('%kernel.secret%')]
         private readonly string $appSecret,
-        #[Autowire('%onlyoffice_document_server_url%')]
-        private readonly string $onlyofficeDocumentServerUrl,
     ) {
     }
 
@@ -201,7 +199,6 @@ final class DocumentFileEditorController extends AbstractController
         return $this->json([
             'mode' => $edit ? 'edit' : 'view',
             'token' => $this->sign((int) $document->getId(), (int) $file->getId(), (int) $user->getId(), $key, $edit ? 'edit' : 'view'),
-            'documentServerUrl' => rtrim($this->onlyofficeDocumentServerUrl, '/'),
             'config' => $config,
         ]);
     }
@@ -302,7 +299,7 @@ final class DocumentFileEditorController extends AbstractController
         if (!$document instanceof Document || !$file instanceof File || !$this->isCurrentKey($fileId, $key)) {
             return $this->json(['error' => 0]);
         }
-        $url = self::internalDownloadUrl((string) ($data['url'] ?? ''), $this->onlyofficeDocumentServerUrl);
+        $url = self::internalDownloadUrl((string) ($data['url'] ?? ''));
         if ($url === null) {
             return $this->json(['error' => 1]);
         }
@@ -776,31 +773,18 @@ final class DocumentFileEditorController extends AbstractController
      *
      * Без проверки file_get_contents прочитал бы что угодно из тела запроса:
      * file://, php://filter или внутренний сервис. Файл отдаёт только кэш
-     * Document Server — по публичному адресу (как его видит браузер) или
-     * внутреннему http://onlyoffice.
+     * Document Server: путь /onlyoffice/cache/files/ (nginx портала) или
+     * внутренний хост onlyoffice.
      */
-    public static function internalDownloadUrl(string $url, string $documentServerUrl): ?string
+    public static function internalDownloadUrl(string $url): ?string
     {
         $parts = parse_url($url);
         if (!is_array($parts) || !in_array($parts['scheme'] ?? null, ['http', 'https'], true) || !isset($parts['host'])) {
             return null;
         }
         $path = $parts['path'] ?? '';
-
-        $prefix = null;
-        if ($parts['host'] === 'onlyoffice') {
-            $prefix = '';
-        } else {
-            $public = parse_url($documentServerUrl);
-            if (is_array($public)
-                && ($public['scheme'] ?? null) === $parts['scheme']
-                && strcasecmp($public['host'] ?? '', $parts['host']) === 0
-                && ($public['port'] ?? null) === ($parts['port'] ?? null)
-            ) {
-                $prefix = rtrim($public['path'] ?? '', '/');
-            }
-        }
-        if ($prefix === null || !str_starts_with($path, $prefix . '/cache/files/')) {
+        $prefix = $parts['host'] === 'onlyoffice' ? '' : '/onlyoffice';
+        if (!str_starts_with($path, $prefix . '/cache/files/')) {
             return null;
         }
 

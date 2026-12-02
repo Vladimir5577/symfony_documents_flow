@@ -82,8 +82,6 @@ final class DocumentCommentFileEditorController extends AbstractController
         private readonly CacheItemPoolInterface $cache,
         #[Autowire('%kernel.secret%')]
         private readonly string $appSecret,
-        #[Autowire('%onlyoffice_document_server_url%')]
-        private readonly string $onlyofficeDocumentServerUrl,
     ) {
     }
 
@@ -128,7 +126,6 @@ final class DocumentCommentFileEditorController extends AbstractController
         return $this->json([
             'mode' => 'edit',
             'token' => $this->sign((int) $document->getId(), (int) $file->getId(), (int) $user->getId(), $key, 'edit'),
-            'documentServerUrl' => rtrim($this->onlyofficeDocumentServerUrl, '/'),
             'config' => $config,
         ]);
     }
@@ -232,7 +229,7 @@ final class DocumentCommentFileEditorController extends AbstractController
         if (!$file instanceof DocumentCommentFile || !$document instanceof Document || $document->getId() !== $documentId || !$this->isCurrentKey($fileId, $key)) {
             return $this->json(['error' => 0]);
         }
-        $url = DocumentFileEditorController::internalDownloadUrl((string) ($data['url'] ?? ''), $this->onlyofficeDocumentServerUrl);
+        $url = DocumentFileEditorController::internalDownloadUrl((string) ($data['url'] ?? ''));
         if ($url === null) {
             return $this->json(['error' => 1]);
         }

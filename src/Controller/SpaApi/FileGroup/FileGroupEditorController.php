@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller\SpaApi\FileGroup;
 
-use App\Controller\SpaApi\Purchase\PurchaseFileEditorController;
+use App\Controller\SpaApi\DocumentsFlow\DocumentFileEditorController;
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\FileGroup\FileGroup;
 use App\Entity\FileGroup\FileGroupFile;
@@ -16,7 +16,6 @@ use App\Service\OnlyOffice\EditorSessionKey;
 use App\Service\OnlyOffice\OnlyOfficeJwt;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -38,8 +37,6 @@ final class FileGroupEditorController extends AbstractController
         private readonly FileGroupStorage $storage,
         private readonly FileGroupEditorSession $sessions,
         private readonly OnlyOfficeJwt $jwt,
-        #[Autowire('%onlyoffice_document_server_url%')]
-        private readonly string $onlyofficeDocumentServerUrl,
     ) {
     }
 
@@ -68,7 +65,6 @@ final class FileGroupEditorController extends AbstractController
         return $this->json([
             'mode' => $mode,
             'token' => $this->sessions->sign($groupId, $fileId, (int) $user->getId(), $key, $mode),
-            'documentServerUrl' => rtrim($this->onlyofficeDocumentServerUrl, '/'),
             'config' => $config,
         ]);
     }
@@ -177,7 +173,7 @@ final class FileGroupEditorController extends AbstractController
         if (!$file instanceof FileGroupFile || $file->getGroup()->getId() !== $groupId || !$this->sessions->isCurrent($fileId, $key)) {
             return $this->json(['error' => 0]);
         }
-        $url = PurchaseFileEditorController::internalDownloadUrl((string) ($data['url'] ?? ''), $this->onlyofficeDocumentServerUrl);
+        $url = DocumentFileEditorController::internalDownloadUrl((string) ($data['url'] ?? ''));
         if ($url === null) {
             return $this->json(['error' => 1]);
         }

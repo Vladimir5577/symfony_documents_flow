@@ -20,9 +20,7 @@ parameters:
     private_upload_dir_chats: '%env(resolve:PRIVATE_UPLOAD_DIR_CHATS)%'
     # закупки на диске больше не хранятся — вложения уехали в MinIO
 
-    # onlyoffice url
-    onlyoffice_document_server_url: '%env(resolve:ONLYOFFICE_DOCUMENT_SERVER_URL)%'
-    # JWT_SECRET сервера документов; пусто — подписи нет (JWT_ENABLED=false)
+    # Тот же секрет, что ONLYOFFICE_JWT_SECRET у контейнера. Пусто — подписи нет.
     onlyoffice_jwt_secret: '%env(default::ONLYOFFICE_JWT_SECRET)%'
 
     # don snab api
