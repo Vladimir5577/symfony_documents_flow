@@ -8,6 +8,7 @@ use App\Entity\Document\Document;
 use App\Entity\Document\DocumentComment;
 use App\Entity\Document\DocumentUserRecipient;
 use App\Entity\User\User;
+use App\Enum\Document\DocumentRecipientRole;
 use Symfony\Bundle\SecurityBundle\Security;
 
 final class DocumentAccessService
@@ -55,6 +56,25 @@ final class DocumentAccessService
         return null;
     }
 
+    public function findExecutor(Document $document, User $user): ?DocumentUserRecipient
+    {
+        foreach ($document->getUserRecipients() as $recipient) {
+            if ($recipient->getUser()?->getId() !== $user->getId()) {
+                continue;
+            }
+            if ($recipient->getRole() === DocumentRecipientRole::EXECUTOR) {
+                return $recipient;
+            }
+        }
+
+        return null;
+    }
+
+    public function canLeaveAsExecutor(Document $document, User $user): bool
+    {
+        return $this->findExecutor($document, $user) !== null;
+    }
+
     public function canCommentDocument(Document $document, User $user): bool
     {
         return $this->canViewDocument($document, $user);
@@ -82,7 +102,8 @@ final class DocumentAccessService
      *     canPublish: bool,
      *     canChangeRecipientStatus: bool,
      *     canComment: bool,
-     *     canViewRecipientHistory: bool
+     *     canViewRecipientHistory: bool,
+     *     canLeave: bool
      * }
      */
     public function presentPermissions(Document $document, User $user): array
@@ -101,6 +122,7 @@ final class DocumentAccessService
             'canChangeRecipientStatus' => $recipient !== null,
             'canComment' => $this->canCommentDocument($document, $user),
             'canViewRecipientHistory' => $canView || $canEdit,
+            'canLeave' => $this->canLeaveAsExecutor($document, $user),
         ];
     }
 }
