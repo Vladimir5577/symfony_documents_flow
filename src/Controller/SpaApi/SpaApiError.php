@@ -45,6 +45,7 @@ final class SpaApiError
     public const DOCUMENT_FILE_NOT_PDF = 'document_file_not_pdf';
     public const DOCUMENT_FILE_SIGN_FAILED = 'document_file_sign_failed';
     public const DOCUMENT_SIGNATURE_INVALID = 'document_signature_invalid';
+    public const DOCUMENT_SIGN_PASSWORD_INVALID = 'document_sign_password_invalid';
     public const ORGANIZATION_REQUIRED = 'organization_required';
     public const POST_NOT_FOUND = 'post_not_found';
     public const POST_TITLE_REQUIRED = 'post_title_required';
