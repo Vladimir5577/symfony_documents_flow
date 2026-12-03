@@ -99,6 +99,41 @@ final class DocumentCommentController extends AbstractController
         return $response;
     }
 
+    #[Route('/files/{fileId}', name: 'spa_api_documents_flow_comments_file_rename', requirements: ['documentId' => '\d+', 'fileId' => '\d+'], methods: ['PATCH'])]
+    public function renameFile(int $documentId, int $fileId, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $document = $this->findAccessibleDocument($documentId, $user);
+        if ($document instanceof JsonResponse) {
+            return $document;
+        }
+
+        $fileEntity = $this->commentFileRepository->find($fileId);
+        if (!$fileEntity instanceof DocumentCommentFile || $fileEntity->getComment()->getDocument()->getId() !== $documentId) {
+            return $this->json(['error' => SpaApiError::COMMENT_FILE_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        if (!$this->accessService->canEditCommentFile($fileEntity->getComment(), $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $payload = json_decode($request->getContent(), true);
+        if (!is_array($payload) || !is_string($payload['filename'] ?? null)) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_FILE_NAME_INVALID], Response::HTTP_BAD_REQUEST);
+        }
+
+        try {
+            $presented = $this->commentService->renameFile($fileEntity, $payload['filename']);
+        } catch (HttpException $e) {
+            return $this->jsonError($e);
+        }
+
+        return $this->json($presented);
+    }
+
     #[Route('/{commentId}', name: 'spa_api_documents_flow_comments_update', requirements: ['documentId' => '\d+', 'commentId' => '\d+'], methods: ['PATCH'])]
     public function update(int $documentId, int $commentId, Request $request, #[CurrentUser] ?User $user): JsonResponse
     {

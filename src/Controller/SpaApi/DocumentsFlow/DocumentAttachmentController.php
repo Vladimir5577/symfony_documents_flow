@@ -128,6 +128,41 @@ final class DocumentAttachmentController extends AbstractController
         return $this->json($this->attachmentService->presentFile($pdf), Response::HTTP_CREATED);
     }
 
+    #[Route('/{id}', name: 'spa_api_documents_flow_outgoing_attachments_rename', requirements: ['documentId' => '\d+', 'id' => '\d+'], methods: ['PATCH'])]
+    public function rename(int $documentId, int $id, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $document = $this->findAccessibleDocument($documentId, $user);
+        if ($document instanceof JsonResponse) {
+            return $document;
+        }
+
+        if (!$this->accessService->canEditOutgoingDocument($document, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $fileEntity = $this->attachmentService->findForDocument($documentId, $id);
+        if ($fileEntity === null) {
+            return $this->json(['error' => SpaApiError::ATTACHMENT_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        $payload = json_decode($request->getContent(), true);
+        if (!is_array($payload) || !is_string($payload['filename'] ?? null)) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_FILE_NAME_INVALID], Response::HTTP_BAD_REQUEST);
+        }
+
+        try {
+            $fileEntity = $this->attachmentService->rename($fileEntity, $payload['filename']);
+        } catch (HttpException $e) {
+            return $this->jsonError($e);
+        }
+
+        return $this->json($this->attachmentService->presentFile($fileEntity));
+    }
+
     #[Route('/{id}', name: 'spa_api_documents_flow_outgoing_attachments_delete', requirements: ['documentId' => '\d+', 'id' => '\d+'], methods: ['DELETE'])]
     public function delete(int $documentId, int $id, #[CurrentUser] ?User $user): JsonResponse
     {
