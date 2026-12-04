@@ -91,6 +91,16 @@ class FileGroupFile
         return $this->originalName;
     }
 
+    public function setOriginalName(string $originalName): void
+    {
+        $this->originalName = $originalName;
+    }
+
+    public function getCreatedAt(): \DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+
     public function getStoredName(): string
     {
         return $this->storedName;

@@ -10,18 +10,13 @@ use App\Entity\Document\File;
 use App\Entity\User\User;
 use App\Repository\Document\DocumentRepository;
 use App\Service\Document\DocumentFileStorage;
-use App\Service\OnlyOffice\BlankPdf;
-use App\Service\OnlyOffice\BlankPresentation;
+use App\Service\OnlyOffice\BlankOffice;
 use App\Service\OnlyOffice\EditorSessionKey;
 use App\Service\OnlyOffice\OnlyOfficeJwt;
 use App\Service\SpaApi\Documents\DocumentAccessService;
 use App\Service\SpaApi\Documents\DocumentAttachmentService;
 use App\Service\SpaApi\Documents\DocumentNotifier;
 use Doctrine\ORM\EntityManagerInterface;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
-use PhpOffice\PhpWord\IOFactory;
-use PhpOffice\PhpWord\PhpWord;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -107,12 +102,7 @@ final class DocumentFileEditorController extends AbstractController
             return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
         }
 
-        $path = match ($format) {
-            'xlsx' => $this->blankXlsx(),
-            'pptx' => BlankPresentation::create(),
-            'pdf' => BlankPdf::create(),
-            default => $this->blankDocx(),
-        };
+        $path = BlankOffice::create($format);
         if ($path === null) {
             return $this->json(['error' => SpaApiError::DOCUMENT_FILE_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
         }
@@ -539,56 +529,6 @@ final class DocumentFileEditorController extends AbstractController
         $format = (string) ($data['format'] ?? 'docx');
 
         return isset(self::OFFICE_MIME[$format]) ? $format : null;
-    }
-
-    private function blankDocx(): ?string
-    {
-        $path = tempnam(sys_get_temp_dir(), 'docx');
-        if ($path === false) {
-            return null;
-        }
-        $target = $path . '.docx';
-        if (!@rename($path, $target)) {
-            @unlink($path);
-
-            return null;
-        }
-        try {
-            $phpWord = new PhpWord();
-            $phpWord->addSection();
-            IOFactory::createWriter($phpWord, 'Word2007')->save($target);
-        } catch (\Throwable) {
-            @unlink($target);
-
-            return null;
-        }
-
-        return $target;
-    }
-
-    private function blankXlsx(): ?string
-    {
-        $path = tempnam(sys_get_temp_dir(), 'xlsx');
-        if ($path === false) {
-            return null;
-        }
-        $target = $path . '.xlsx';
-        if (!@rename($path, $target)) {
-            @unlink($path);
-
-            return null;
-        }
-        try {
-            $spreadsheet = new Spreadsheet();
-            (new Xlsx($spreadsheet))->save($target);
-            $spreadsheet->disconnectWorksheets();
-        } catch (\Throwable) {
-            @unlink($target);
-
-            return null;
-        }
-
-        return $target;
     }
 
     private function blankName(Document $document, string $format): string
