@@ -12,6 +12,7 @@ use App\Repository\Document\DocumentRepository;
 use App\Service\Document\DocumentFileStorage;
 use App\Service\OnlyOffice\BlankPdf;
 use App\Service\OnlyOffice\BlankPresentation;
+use App\Service\OnlyOffice\OrderBlank;
 use App\Service\OnlyOffice\EditorSessionKey;
 use App\Service\OnlyOffice\OnlyOfficeJwt;
 use App\Service\SpaApi\Documents\DocumentAccessService;
@@ -107,12 +108,22 @@ final class DocumentFileEditorController extends AbstractController
             return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
         }
 
-        $path = match ($format) {
-            'xlsx' => $this->blankXlsx(),
-            'pptx' => BlankPresentation::create(),
-            'pdf' => BlankPdf::create(),
-            default => $this->blankDocx(),
-        };
+        $template = $this->requestedTemplate($request);
+        if ($template === 'order') {
+            if ($format !== 'docx' || $document->getDocumentType()?->getName() !== 'Приказ') {
+                return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
+            }
+            $path = OrderBlank::create();
+        } elseif ($template !== null) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
+        } else {
+            $path = match ($format) {
+                'xlsx' => $this->blankXlsx(),
+                'pptx' => BlankPresentation::create(),
+                'pdf' => BlankPdf::create(),
+                default => $this->blankDocx(),
+            };
+        }
         if ($path === null) {
             return $this->json(['error' => SpaApiError::DOCUMENT_FILE_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
         }
@@ -539,6 +550,17 @@ final class DocumentFileEditorController extends AbstractController
         $format = (string) ($data['format'] ?? 'docx');
 
         return isset(self::OFFICE_MIME[$format]) ? $format : null;
+    }
+
+    private function requestedTemplate(Request $request): ?string
+    {
+        $data = json_decode($request->getContent(), true);
+        if (!is_array($data)) {
+            return null;
+        }
+        $template = $data['template'] ?? null;
+
+        return is_string($template) && $template !== '' ? $template : null;
     }
 
     private function blankDocx(): ?string
