@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
@@ -33,6 +34,7 @@ final class DocumentFileSignatureController extends AbstractController
         private readonly DocumentAccessService $accessService,
         private readonly DocumentAttachmentService $attachmentService,
         private readonly DocumentFileSignatureService $signatureService,
+        private readonly UserPasswordHasherInterface $passwordHasher,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -48,12 +50,29 @@ final class DocumentFileSignatureController extends AbstractController
         return $this->json($this->signatureService->present($file, $user));
     }
 
+    #[Route('/signatures/password', name: 'spa_api_documents_flow_attachment_sign_password', methods: ['POST'])]
+    public function confirmPassword(int $documentId, int $id, Request $request, #[CurrentUser] ?User $user): Response
+    {
+        $file = $this->findPdf($documentId, $id, $user);
+        if ($file instanceof JsonResponse) {
+            return $file;
+        }
+        if (!$user instanceof User || !$this->passwordOk($user, $request)) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_SIGN_PASSWORD_INVALID], Response::HTTP_BAD_REQUEST);
+        }
+
+        return new Response(null, Response::HTTP_NO_CONTENT);
+    }
+
     #[Route('/signatures', name: 'spa_api_documents_flow_attachment_sign', methods: ['POST'])]
     public function sign(int $documentId, int $id, Request $request, #[CurrentUser] ?User $user): JsonResponse
     {
         $file = $this->findPdf($documentId, $id, $user);
         if ($file instanceof JsonResponse) {
             return $file;
+        }
+        if (!$user instanceof User || !$this->passwordOk($user, $request)) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_SIGN_PASSWORD_INVALID], Response::HTTP_BAD_REQUEST);
         }
 
         $data = json_decode($request->getContent(), true);
@@ -136,6 +155,16 @@ final class DocumentFileSignatureController extends AbstractController
         }
 
         return $file;
+    }
+
+    private function passwordOk(User $user, Request $request): bool
+    {
+        $data = json_decode($request->getContent(), true);
+        $password = is_array($data) ? ($data['password'] ?? null) : null;
+
+        return is_string($password)
+            && $password !== ''
+            && $this->passwordHasher->isPasswordValid($user, $password);
     }
 
     private static function isFraction(mixed $value): bool

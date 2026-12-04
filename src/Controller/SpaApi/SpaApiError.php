@@ -38,11 +38,14 @@ final class SpaApiError
     public const DOCUMENT_OFFICE_DRAFT_ONLY = 'document_office_draft_only';
     /** Файл не docx, не xlsx, не pptx и не pdf. */
     public const DOCUMENT_FILE_NOT_DOCX = 'document_file_not_docx';
+    /** Пустое имя, служебные символы, чужое расширение или длина больше колонки. */
+    public const DOCUMENT_FILE_NAME_INVALID = 'document_file_name_invalid';
     public const DOCUMENT_FILE_EDITOR_FAILED = 'document_file_editor_failed';
     public const DOCUMENT_FILE_CONVERSION_FAILED = 'document_file_conversion_failed';
     public const DOCUMENT_FILE_NOT_PDF = 'document_file_not_pdf';
     public const DOCUMENT_FILE_SIGN_FAILED = 'document_file_sign_failed';
     public const DOCUMENT_SIGNATURE_INVALID = 'document_signature_invalid';
+    public const DOCUMENT_SIGN_PASSWORD_INVALID = 'document_sign_password_invalid';
     public const ORGANIZATION_REQUIRED = 'organization_required';
     public const POST_NOT_FOUND = 'post_not_found';
     public const POST_TITLE_REQUIRED = 'post_title_required';

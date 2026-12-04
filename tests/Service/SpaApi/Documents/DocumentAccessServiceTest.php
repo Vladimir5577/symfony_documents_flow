@@ -51,6 +51,30 @@ final class DocumentAccessServiceTest extends TestCase
         self::assertFalse($access->canManageComment($comment, $outsider));
     }
 
+    public function testOnlyAnExecutorCanLeaveTheExecutorList(): void
+    {
+        $security = $this->createMock(Security::class);
+        $security->method('isGranted')->willReturn(false);
+        $access = new DocumentAccessService($security);
+
+        $author = $this->createUser(1);
+        $executor = $this->createUser(2);
+        $recipientOnly = $this->createUser(3);
+
+        $document = new Document();
+        $document->setName('doc');
+        $document->setStatus(DocumentStatus::NEW);
+        $document->setCreatedBy($author);
+        $this->addParticipant($document, $executor, DocumentRecipientRole::EXECUTOR);
+        $this->addParticipant($document, $recipientOnly, DocumentRecipientRole::RECIPIENT);
+
+        self::assertTrue($access->canLeaveAsExecutor($document, $executor));
+        self::assertTrue($access->presentPermissions($document, $executor)['canLeave']);
+        self::assertFalse($access->canLeaveAsExecutor($document, $recipientOnly));
+        self::assertFalse($access->presentPermissions($document, $recipientOnly)['canLeave']);
+        self::assertFalse($access->canLeaveAsExecutor($document, $author));
+    }
+
     private function createUser(int $id): User
     {
         $user = new User();

@@ -16,6 +16,7 @@ use App\Service\SpaApi\Documents\DocumentAttachmentService;
 use App\Service\SpaApi\Documents\DocumentCommentService;
 use App\Service\SpaApi\Documents\DocumentRecipientStatusService;
 use App\Service\SpaApi\Documents\DocumentRecipientViewService;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -37,6 +38,7 @@ final class DocumentIncomingController extends AbstractController
         private readonly DocumentAttachmentService $attachmentService,
         private readonly DocumentRecipientStatusService $recipientStatusService,
         private readonly DocumentRecipientViewService $recipientViewService,
+        private readonly EntityManagerInterface $entityManager,
     ) {
     }
 
@@ -185,6 +187,29 @@ final class DocumentIncomingController extends AbstractController
             ),
             'permissions' => $this->accessService->presentPermissions($document, $user),
         ]);
+    }
+
+    #[Route('/documents/{id}/executor', name: 'spa_api_documents_flow_leave_executor', requirements: ['id' => '\d+'], methods: ['DELETE'])]
+    public function leaveExecutor(int $id, #[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $document = $this->documentRepository->findOneWithRelations($id);
+        if ($document === null) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        $executor = $this->accessService->findExecutor($document, $user);
+        if ($executor === null) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $this->entityManager->remove($executor);
+        $this->entityManager->flush();
+
+        return new JsonResponse(null, Response::HTTP_NO_CONTENT);
     }
 
     private function parseDate(mixed $value): ?\DateTimeImmutable

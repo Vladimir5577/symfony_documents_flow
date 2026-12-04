@@ -78,6 +78,25 @@ final class DocumentAttachmentService
         }
     }
 
+    public function rename(File $file, string $requested): File
+    {
+        $ext = DocumentFileName::officeExtension((string) $file->getFilePath());
+        if ($ext === null) {
+            throw new BadRequestHttpException(SpaApiError::DOCUMENT_FILE_NOT_DOCX);
+        }
+
+        $title = DocumentFileName::title($requested, $ext);
+        if ($title === null) {
+            throw new BadRequestHttpException(SpaApiError::DOCUMENT_FILE_NAME_INVALID);
+        }
+
+        $file->setTitle($title);
+        $file->getDocument()?->setUpdatedAt(new \DateTimeImmutable());
+        $this->entityManager->flush();
+
+        return $file;
+    }
+
     public function delete(Document $document, File $fileEntity): void
     {
         if ($fileEntity->getDocument()?->getId() !== $document->getId()) {

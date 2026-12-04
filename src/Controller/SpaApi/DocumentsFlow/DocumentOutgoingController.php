@@ -135,6 +135,28 @@ final class DocumentOutgoingController extends AbstractController
         return $this->json(['document' => $this->presenter->presentDocumentListItem($document)]);
     }
 
+    #[Route('/outgoing/{id}', name: 'spa_api_documents_flow_outgoing_delete', requirements: ['id' => '\d+'], methods: ['DELETE'])]
+    public function delete(int $id, #[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $document = $this->findOutgoingDocument($id, $user);
+        if ($document instanceof JsonResponse) {
+            return $document;
+        }
+
+        if (!$this->accessService->canEditOutgoingDocument($document, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $document->setDeletedAt(new \DateTimeImmutable());
+        $this->entityManager->flush();
+
+        return new JsonResponse(null, Response::HTTP_NO_CONTENT);
+    }
+
     #[Route('/outgoing/{id}/publish', name: 'spa_api_documents_flow_outgoing_publish', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function publish(int $id, #[CurrentUser] ?User $user): JsonResponse
     {

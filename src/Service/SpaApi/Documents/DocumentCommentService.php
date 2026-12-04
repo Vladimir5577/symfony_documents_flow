@@ -100,6 +100,33 @@ final class DocumentCommentService
         return $comment;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    public function renameFile(DocumentCommentFile $file, string $requested): array
+    {
+        $ext = null;
+        foreach ([$file->getFilename(), $file->getStorageKey()] as $name) {
+            $ext = DocumentFileName::officeExtension((string) $name);
+            if ($ext !== null) {
+                break;
+            }
+        }
+        if ($ext === null) {
+            throw new BadRequestHttpException(SpaApiError::DOCUMENT_FILE_NOT_DOCX);
+        }
+
+        $title = DocumentFileName::title($requested, $ext, 254 - strlen($ext));
+        if ($title === null) {
+            throw new BadRequestHttpException(SpaApiError::DOCUMENT_FILE_NAME_INVALID);
+        }
+
+        $file->setFilename($title . '.' . $ext);
+        $this->entityManager->flush();
+
+        return $this->presenter->presentDocumentCommentFile($file);
+    }
+
     public function update(DocumentComment $comment, string $body): void
     {
         if ($body === '' && $comment->getFiles()->count() === 0) {
