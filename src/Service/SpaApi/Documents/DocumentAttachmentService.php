@@ -30,7 +30,7 @@ final class DocumentAttachmentService
     ) {
     }
 
-    public function upload(Document $document, UploadedFile $uploaded): File
+    public function upload(Document $document, UploadedFile $uploaded, bool $ensureUniqueName = true): File
     {
         if ($uploaded->getSize() > self::MAX_FILE_SIZE) {
             throw new BadRequestHttpException(SpaApiError::POST_FILE_TOO_LARGE);
@@ -40,7 +40,18 @@ final class DocumentAttachmentService
         $fileEntity = new File();
         $fileEntity->setDocument($document);
         $this->storage->storeAttachment($fileEntity, $uploaded);
-        $fileEntity->setTitle(pathinfo($clientName, PATHINFO_FILENAME));
+
+        $ext = strtolower(pathinfo((string) $fileEntity->getFilePath(), PATHINFO_EXTENSION));
+        $base = pathinfo($clientName, PATHINFO_FILENAME);
+        if ($base === '') {
+            $base = 'file';
+        }
+        $displayName = $base . ($ext !== '' ? '.' . $ext : '');
+        if ($ensureUniqueName) {
+            $displayName = $this->uniqueDisplayName($document, $displayName);
+        }
+        $fileEntity->setTitle(pathinfo($displayName, PATHINFO_FILENAME));
+
         $document->addFile($fileEntity);
         $document->setUpdatedAt(new \DateTimeImmutable());
         $this->entityManager->persist($fileEntity);
@@ -90,11 +101,44 @@ final class DocumentAttachmentService
             throw new BadRequestHttpException(SpaApiError::DOCUMENT_FILE_NAME_INVALID);
         }
 
-        $file->setTitle($title);
-        $file->getDocument()?->setUpdatedAt(new \DateTimeImmutable());
+        $document = $file->getDocument();
+        if ($document === null) {
+            throw new BadRequestHttpException(SpaApiError::ATTACHMENT_NOT_FOUND);
+        }
+
+        $displayName = $this->uniqueDisplayName($document, $title . '.' . $ext, $file->getId());
+        $file->setTitle(pathinfo($displayName, PATHINFO_FILENAME));
+        $document->setUpdatedAt(new \DateTimeImmutable());
         $this->entityManager->flush();
 
         return $file;
+    }
+
+    /**
+     * Проверка имени перед сохранением из редактора: занято ли имя и какое
+     * свободное имя можно предложить.
+     *
+     * @return array{available: bool, suggested: string}
+     */
+    public function nameAvailability(Document $document, File $file, string $requested): array
+    {
+        $ext = DocumentFileName::officeExtension((string) $file->getFilePath());
+        if ($ext === null) {
+            return ['available' => true, 'suggested' => $this->displayName($file)];
+        }
+
+        $title = DocumentFileName::title($requested, $ext);
+        if ($title === null) {
+            return [
+                'available' => false,
+                'suggested' => $this->uniqueDisplayName($document, $this->displayName($file), $file->getId()),
+            ];
+        }
+
+        $displayName = $title . '.' . $ext;
+        $unique = $this->uniqueDisplayName($document, $displayName, $file->getId());
+
+        return ['available' => $unique === $displayName, 'suggested' => $unique];
     }
 
     public function delete(Document $document, File $fileEntity): void
@@ -123,6 +167,60 @@ final class DocumentAttachmentService
     public function displayName(File $file): string
     {
         return (string) $this->presenter->presentDocumentFile($file)['filename'];
+    }
+
+    /**
+     * Свободное имя с расширением: «имя (1).ext», «имя (2).ext».
+     * Сравниваем базовые имена без расширения и без учёта регистра: файлы
+     * «договор.docx» и «договор.xlsx» не должны существовать под одним именем.
+     * Если у requested уже есть суффикс «(n)», ищем следующий номер,
+     * а не делаем «(1) (1)».
+     */
+    private function uniqueDisplayName(Document $document, string $requested, ?int $exceptFileId = null): string
+    {
+        $requested = trim($requested);
+        if ($requested === '') {
+            $requested = 'file';
+        }
+
+        $ext = pathinfo($requested, PATHINFO_EXTENSION);
+        $base = pathinfo($requested, PATHINFO_FILENAME);
+        if ($base === '') {
+            $base = $requested;
+            $ext = '';
+        }
+
+        $taken = [];
+        foreach ($document->getFiles() as $file) {
+            if (!$file instanceof File) {
+                continue;
+            }
+            if ($exceptFileId !== null && $file->getId() === $exceptFileId) {
+                continue;
+            }
+            $name = $this->displayName($file);
+            if ($name !== '') {
+                $taken[mb_strtolower(pathinfo($name, PATHINFO_FILENAME))] = true;
+            }
+        }
+
+        if (!isset($taken[mb_strtolower($base)])) {
+            return $base . ($ext !== '' ? '.' . $ext : '');
+        }
+
+        $root = preg_replace('/\s+\(\d+\)$/u', '', $base);
+        if (!is_string($root) || $root === '') {
+            $root = $base;
+        }
+
+        for ($i = 1; ; $i++) {
+            $suffix = sprintf(' (%d)', $i);
+            $maxBase = max(1, 255 - mb_strlen($suffix) - ($ext !== '' ? mb_strlen($ext) + 1 : 0));
+            $candidate = mb_substr($root, 0, $maxBase) . $suffix;
+            if (!isset($taken[mb_strtolower($candidate)])) {
+                return $candidate . ($ext !== '' ? '.' . $ext : '');
+            }
+        }
     }
 
     /**

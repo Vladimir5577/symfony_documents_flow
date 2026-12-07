@@ -135,7 +135,9 @@ final class DocumentFileEditorController extends AbstractController
                 null,
                 true,
             );
-            $file = $this->attachments->upload($document, $uploaded);
+            // Имя из шаблона/«Создать» может совпасть с другим файлом:
+            // оставляем его как есть, а (1) предложим при сохранении в редакторе.
+            $file = $this->attachments->upload($document, $uploaded, false);
         } catch (HttpException $e) {
             $message = $e->getMessage();
 

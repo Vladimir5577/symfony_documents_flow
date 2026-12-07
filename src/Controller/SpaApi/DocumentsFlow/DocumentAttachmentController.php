@@ -93,6 +93,35 @@ final class DocumentAttachmentController extends AbstractController
         return $response;
     }
 
+    #[Route('/{id}/name', name: 'spa_api_documents_flow_outgoing_attachments_name', requirements: ['documentId' => '\d+', 'id' => '\d+'], methods: ['GET'])]
+    public function name(int $documentId, int $id, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $document = $this->findAccessibleDocument($documentId, $user);
+        if ($document instanceof JsonResponse) {
+            return $document;
+        }
+
+        if (!$this->accessService->canEditOutgoingDocument($document, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $fileEntity = $this->attachmentService->findForDocument($documentId, $id);
+        if ($fileEntity === null) {
+            return $this->json(['error' => SpaApiError::ATTACHMENT_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        $filename = $request->query->get('filename');
+        if (!is_string($filename) || trim($filename) === '') {
+            $filename = $this->attachmentService->displayName($fileEntity);
+        }
+
+        return $this->json($this->attachmentService->nameAvailability($document, $fileEntity, $filename));
+    }
+
     /** Сохранить docx как PDF — новым вложением рядом. */
     #[Route('/{id}/pdf', name: 'spa_api_documents_flow_outgoing_attachments_to_pdf', requirements: ['documentId' => '\d+', 'id' => '\d+'], methods: ['POST'])]
     public function toPdf(int $documentId, int $id, #[CurrentUser] ?User $user): JsonResponse
