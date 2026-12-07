@@ -16,6 +16,10 @@ final class DocxBlank
         'protocol' => ['file' => 'protocol.docx', 'type' => 'Протокол'],
         'directive' => ['file' => 'directive.docx', 'type' => 'Распоряжение'],
         'decision' => ['file' => 'decision.docx', 'type' => 'Решение'],
+        'contract' => ['file' => 'contract.docx', 'type' => 'Договор'],
+        'letter' => ['file' => 'letter.docx', 'type' => 'Письмо'],
+        'service-note' => ['file' => 'service-note.docx', 'type' => 'Служебная записка'],
+        'report-note' => ['file' => 'report-note.docx', 'type' => 'Докладная записка'],
     ];
 
     public static function documentType(string $template): ?string
