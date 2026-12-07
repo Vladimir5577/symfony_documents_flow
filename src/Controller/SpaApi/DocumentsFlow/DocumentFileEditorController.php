@@ -13,6 +13,7 @@ use App\Service\Document\DocumentFileStorage;
 use App\Service\OnlyOffice\BlankPdf;
 use App\Service\OnlyOffice\BlankPresentation;
 use App\Service\OnlyOffice\OrderBlank;
+use App\Service\OnlyOffice\ProtocolBlank;
 use App\Service\OnlyOffice\EditorSessionKey;
 use App\Service\OnlyOffice\OnlyOfficeJwt;
 use App\Service\SpaApi\Documents\DocumentAccessService;
@@ -109,11 +110,12 @@ final class DocumentFileEditorController extends AbstractController
         }
 
         $template = $this->requestedTemplate($request);
-        if ($template === 'order') {
-            if ($format !== 'docx' || $document->getDocumentType()?->getName() !== 'Приказ') {
+        if ($template === 'order' || $template === 'protocol') {
+            $expectedType = $template === 'order' ? 'Приказ' : 'Протокол';
+            if ($format !== 'docx' || $document->getDocumentType()?->getName() !== $expectedType) {
                 return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
             }
-            $path = OrderBlank::create();
+            $path = $template === 'order' ? OrderBlank::create() : ProtocolBlank::create();
         } elseif ($template !== null) {
             return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
         } else {
