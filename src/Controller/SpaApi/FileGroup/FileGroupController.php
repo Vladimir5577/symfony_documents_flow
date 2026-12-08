@@ -9,8 +9,11 @@ use App\Entity\FileGroup\FileGroup;
 use App\Entity\FileGroup\FileGroupFile;
 use App\Entity\FileGroup\FileGroupFolder;
 use App\Entity\User\User;
+use App\Service\FileGroup\BlankFileFactory;
+use App\Service\FileGroup\ExcalidrawFileCodec;
 use App\Service\FileGroup\FileGroupAccess;
 use App\Service\FileGroup\FileGroupEditorSession;
+use App\Service\FileGroup\FileGroupExcalidrawSession;
 use App\Service\FileGroup\FileGroupImageUrlGenerator;
 use App\Service\FileGroup\FileGroupRealtime;
 use App\Service\FileGroup\FileGroupStorage;
@@ -35,6 +38,7 @@ final class FileGroupController extends AbstractController
         private readonly FileGroupStorage $storage,
         private readonly FileGroupImageUrlGenerator $imageUrls,
         private readonly FileGroupEditorSession $sessions,
+        private readonly FileGroupExcalidrawSession $excalidrawSessions,
         private readonly FileGroupRealtime $realtime,
     ) {
     }
@@ -118,7 +122,7 @@ final class FileGroupController extends AbstractController
     }
 
     #[Route('/{groupId}', name: 'spa_api_file_groups_delete', requirements: ['groupId' => '\d+'], methods: ['DELETE'])]
-    public function delete(int $groupId, #[CurrentUser] ?User $user): JsonResponse
+    public function delete(int $groupId, Request $request, #[CurrentUser] ?User $user): JsonResponse
     {
         $user = $this->user($user);
         $group = $this->manageable($groupId, $user);
@@ -126,6 +130,12 @@ final class FileGroupController extends AbstractController
             return $group;
         }
         $files = $group->getFiles()->toArray();
+        $auth = $this->authorizationHeader($request);
+        foreach ($files as $file) {
+            if (FileGroupStorage::isExcalidraw($file->getStoredName())) {
+                $this->excalidrawSessions->dropRoom($groupId, (int) $file->getId(), $auth);
+            }
+        }
         $this->em->remove($group);
         $this->em->flush();
         $this->storage->deleteFiles($files);
@@ -186,12 +196,23 @@ final class FileGroupController extends AbstractController
             return $this->json(['error' => SpaApiError::FILE_GROUP_MEMBER_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }
         // ponytail: drop по каждому файлу группы. Один вызов на файл, пока файлов в группе немного.
+        $excalidrawFileIds = [];
         foreach ($group->getFiles() as $file) {
             $file->removeWriter($member);
-            $this->sessions->dropUser((int) $file->getId(), $userId);
+            if (FileGroupStorage::isExcalidraw($file->getStoredName())) {
+                $excalidrawFileIds[] = (int) $file->getId();
+            } else {
+                $this->sessions->dropUser((int) $file->getId(), $userId);
+            }
         }
         $group->removeMember($member);
         $this->em->flush();
+        if (!$selfLeave) {
+            $auth = $this->authorizationHeader($request);
+            foreach ($excalidrawFileIds as $excalidrawFileId) {
+                $this->excalidrawSessions->dropUsers($groupId, $excalidrawFileId, [$userId], $auth);
+            }
+        }
 
         if ($selfLeave) {
             $this->realtime->catalogChanged($group, $user, 'member_left');
@@ -335,7 +356,7 @@ final class FileGroupController extends AbstractController
     }
 
     #[Route('/{groupId}/folders/{folderId}', name: 'spa_api_file_groups_folder_delete', requirements: ['groupId' => '\d+', 'folderId' => '\d+'], methods: ['DELETE'])]
-    public function deleteFolder(int $groupId, int $folderId, #[CurrentUser] ?User $user): JsonResponse
+    public function deleteFolder(int $groupId, int $folderId, Request $request, #[CurrentUser] ?User $user): JsonResponse
     {
         $user = $this->user($user);
         $group = $this->manageable($groupId, $user);
@@ -347,9 +368,68 @@ final class FileGroupController extends AbstractController
             return $folder;
         }
         $parentId = (int) ($folder->getParent()?->getId() ?? 0);
-        $this->deleteFolderTree($group, $folder);
+        $this->deleteFolderTree($group, $folder, $this->authorizationHeader($request));
 
         return $this->respondChanged($group, $user, $parentId, 'folder_deleted');
+    }
+
+    #[Route('/{groupId}/files/create', name: 'spa_api_file_groups_file_create', requirements: ['groupId' => '\d+'], methods: ['POST'])]
+    public function createFile(int $groupId, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        $user = $this->user($user);
+        $group = $this->readable($groupId, $user);
+        if ($group instanceof JsonResponse) {
+            return $group;
+        }
+        if (!$this->access->canUpload($group, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+        $body = $this->jsonBody($request);
+        if ($body instanceof JsonResponse) {
+            return $body;
+        }
+        $format = strtolower(trim((string) ($body['format'] ?? '')));
+        if (!in_array($format, FileGroupStorage::CREATABLE_FORMATS, true)) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TYPE], Response::HTTP_BAD_REQUEST);
+        }
+        $name = $this->createdFileName($body['name'] ?? null, $format);
+        if ($name === null) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_NAME_REQUIRED], Response::HTTP_BAD_REQUEST);
+        }
+        $folderId = (int) ($body['folderId'] ?? 0);
+        $folder = null;
+        if ($folderId > 0) {
+            $found = $this->folderIn($group, $folderId);
+            if ($found instanceof JsonResponse) {
+                return $found;
+            }
+            $folder = $found;
+        }
+        $bytes = BlankFileFactory::createBytes($format);
+        if ($bytes === null) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
+        }
+        try {
+            $file = $this->storage->storeBytes($group, $bytes, $name, $folder);
+        } catch (\RuntimeException) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
+        }
+        if (!$this->access->isOwner($group, $user)) {
+            $file->setUploadedBy($user);
+            $file->addWriter($user);
+        }
+        $this->em->persist($file);
+        $this->em->flush();
+        $this->realtime->notifyFileUploaded($group, $user, $file);
+        $this->realtime->catalogChanged($group, $user, 'file_uploaded');
+
+        $payload = $this->detail($group, $user, $folderId);
+        if ($payload instanceof JsonResponse) {
+            return $payload;
+        }
+        $payload['createdFileId'] = (int) $file->getId();
+
+        return $this->json($payload, Response::HTTP_CREATED);
     }
 
     #[Route('/{groupId}/files', name: 'spa_api_file_groups_file_upload', requirements: ['groupId' => '\d+'], methods: ['POST'])]
@@ -374,6 +454,12 @@ final class FileGroupController extends AbstractController
         $size = $upload->getSize();
         if ($size === false || $size > FileGroupStorage::MAX_BYTES) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TOO_LARGE], Response::HTTP_BAD_REQUEST);
+        }
+        if (FileGroupStorage::isExcalidraw($name)) {
+            $raw = @file_get_contents($upload->getPathname());
+            if ($raw === false || !ExcalidrawFileCodec::validateUpload($raw)) {
+                return $this->json(['error' => SpaApiError::FILE_GROUP_EXCALIDRAW_INVALID], Response::HTTP_BAD_REQUEST);
+            }
         }
         $rawFolder = $request->request->get('folderId');
         $folder = null;
@@ -415,6 +501,9 @@ final class FileGroupController extends AbstractController
             return $file;
         }
         $folderId = (int) ($file->getFolder()?->getId() ?? 0);
+        if (FileGroupStorage::isExcalidraw($file->getStoredName())) {
+            $this->excalidrawSessions->dropRoom($groupId, $fileId, $this->authorizationHeader($request));
+        }
         $this->em->remove($file);
         $this->em->flush();
         $this->storage->deleteFile($file);
@@ -547,16 +636,24 @@ final class FileGroupController extends AbstractController
         foreach ($file->getWriters() as $writer) {
             $before[(int) $writer->getId()] = $writer;
         }
+        $removedIds = [];
+        $isExcalidraw = FileGroupStorage::isExcalidraw($file->getStoredName());
         foreach ($before as $writerId => $writer) {
             if (!isset($wanted[$writerId])) {
                 $file->removeWriter($writer);
-                $this->sessions->dropUser((int) $file->getId(), $writerId);
+                $removedIds[] = $writerId;
+                if (!$isExcalidraw) {
+                    $this->sessions->dropUser((int) $file->getId(), $writerId);
+                }
             }
         }
         foreach ($wanted as $member) {
             $file->addWriter($member);
         }
         $this->em->flush();
+        if ($isExcalidraw && $removedIds !== []) {
+            $this->excalidrawSessions->dropUsers($groupId, $fileId, $removedIds, $this->authorizationHeader($request));
+        }
 
         foreach ($wanted as $memberId => $member) {
             if (!isset($before[$memberId])) {
@@ -769,13 +866,17 @@ final class FileGroupController extends AbstractController
         ];
     }
 
-    private function deleteFolderTree(FileGroup $group, FileGroupFolder $root): void
+    private function deleteFolderTree(FileGroup $group, FileGroupFolder $root, string $authorizationHeader): void
     {
         $ids = $this->folderIdsUnder($group, (int) $root->getId());
         $files = [];
+        $groupId = (int) $group->getId();
         foreach ($group->getFiles() as $file) {
             $folderId = $file->getFolder()?->getId();
             if ($folderId !== null && isset($ids[$folderId])) {
+                if (FileGroupStorage::isExcalidraw($file->getStoredName())) {
+                    $this->excalidrawSessions->dropRoom($groupId, (int) $file->getId(), $authorizationHeader);
+                }
                 $files[] = $file;
                 $this->em->remove($file);
             }
@@ -861,6 +962,38 @@ final class FileGroupController extends AbstractController
         }
 
         return $name;
+    }
+
+    private function createdFileName(mixed $value, string $format): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $name = str_replace(["\0", '/', '\\', "\r", "\n"], '', $value);
+        $name = trim($name);
+        if ($name === '' || $name === '.' || $name === '..') {
+            return null;
+        }
+        $suffix = '.' . $format;
+        if (str_ends_with(strtolower($name), $suffix)) {
+            $stem = trim(substr($name, 0, -strlen($suffix)));
+        } else {
+            $stem = $name;
+        }
+        if ($stem === '' || $stem === '.' || $stem === '..') {
+            return null;
+        }
+        $maxStem = 255 - strlen($suffix);
+        if (mb_strlen($stem) > $maxStem) {
+            $stem = mb_substr($stem, 0, $maxStem);
+        }
+
+        return $stem . $suffix;
+    }
+
+    private function authorizationHeader(Request $request): string
+    {
+        return trim((string) $request->headers->get('Authorization', ''));
     }
 
     private function originalName(UploadedFile $upload): ?string
