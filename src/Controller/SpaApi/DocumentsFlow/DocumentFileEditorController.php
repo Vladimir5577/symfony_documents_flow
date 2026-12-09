@@ -27,6 +27,7 @@ use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -152,6 +153,48 @@ final class DocumentFileEditorController extends AbstractController
         }
 
         return $this->json($this->attachments->presentFile($file), Response::HTTP_CREATED);
+    }
+
+    #[Route('/spa/api/documents-flow/office-templates/{template}', name: 'spa_api_documents_flow_office_template_preview', requirements: ['template' => '[a-z-]+'], methods: ['GET'])]
+    public function template(string $template, #[CurrentUser] ?User $user): Response
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        $documentType = DocxBlank::documentType($template);
+        if ($documentType === null) {
+            return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_NOT_FOUND);
+        }
+
+        $path = DocxBlank::create($template);
+        if ($path === null) {
+            return $this->json(['error' => SpaApiError::FILE_NOT_FOUND_ON_DISK], Response::HTTP_NOT_FOUND);
+        }
+
+        try {
+            $content = @file_get_contents($path);
+        } finally {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+
+        if ($content === false) {
+            return $this->json(['error' => SpaApiError::FILE_NOT_FOUND_ON_DISK], Response::HTTP_NOT_FOUND);
+        }
+
+        $filename = $documentType . '.docx';
+        $fallback = preg_replace('/[^\x20-\x7E]/', '_', $filename) ?: 'template.docx';
+
+        return new Response($content, Response::HTTP_OK, [
+            'Content-Type' => self::OFFICE_MIME['docx'],
+            'Content-Disposition' => HeaderUtils::makeDisposition(
+                HeaderUtils::DISPOSITION_INLINE,
+                $filename,
+                $fallback,
+            ),
+        ]);
     }
 
     #[Route('/spa/api/documents-flow/outgoing/{documentId}/attachments/{fileId}/editor', name: 'spa_api_documents_flow_file_editor_open', requirements: ['documentId' => '\d+', 'fileId' => '\d+'], methods: ['POST'])]
