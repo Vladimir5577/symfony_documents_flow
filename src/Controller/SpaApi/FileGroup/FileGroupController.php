@@ -9,6 +9,7 @@ use App\Entity\FileGroup\FileGroup;
 use App\Entity\FileGroup\FileGroupFile;
 use App\Entity\FileGroup\FileGroupFolder;
 use App\Entity\User\User;
+use App\Service\File\UniqueFileName;
 use App\Service\FileGroup\BlankFileFactory;
 use App\Service\FileGroup\ExcalidrawFileCodec;
 use App\Service\FileGroup\FileGroupAccess;
@@ -286,6 +287,9 @@ final class FileGroupController extends AbstractController
             }
             $parent = $found;
         }
+        if ($this->folderNameTaken($group, $parent, $name)) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FOLDER_EXISTS], Response::HTTP_CONFLICT);
+        }
         $this->em->persist(new FileGroupFolder($group, $name, $parent));
         $this->em->flush();
 
@@ -323,10 +327,21 @@ final class FileGroupController extends AbstractController
             }
             $parent = $found;
         }
+        $resolvedName = UniqueFileName::resolveFolderName(
+            $folder->getName(),
+            $this->siblingFolderNames($group, $parent, $folderId),
+        );
         $folder->setParent($parent);
+        $folder->setName($resolvedName);
         $this->em->flush();
 
-        return $this->respondChanged($group, $user, $parentId, 'folder_moved');
+        return $this->respondChanged(
+            $group,
+            $user,
+            $parentId,
+            'folder_moved',
+            extra: ['movedFolderName' => $resolvedName],
+        );
     }
 
     #[Route('/{groupId}/folders/{folderId}', name: 'spa_api_file_groups_folder_rename', requirements: ['groupId' => '\d+', 'folderId' => '\d+'], methods: ['PATCH'])]
@@ -348,6 +363,9 @@ final class FileGroupController extends AbstractController
         $name = $this->cleanName($body['name'] ?? null);
         if ($name === null) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_NAME_REQUIRED], Response::HTTP_BAD_REQUEST);
+        }
+        if ($this->folderNameTaken($group, $folder->getParent(), $name, $folderId)) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FOLDER_EXISTS], Response::HTTP_CONFLICT);
         }
         $folder->setName($name);
         $this->em->flush();
@@ -409,6 +427,7 @@ final class FileGroupController extends AbstractController
         if ($bytes === null) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
         }
+        $name = UniqueFileName::resolveFileName($name, $this->siblingFileNames($group, $folder));
         try {
             $file = $this->storage->storeBytes($group, $bytes, $name, $folder);
         } catch (\RuntimeException) {
@@ -419,7 +438,12 @@ final class FileGroupController extends AbstractController
             $file->addWriter($user);
         }
         $this->em->persist($file);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (\Throwable $e) {
+            $this->storage->deleteFile($file);
+            throw $e;
+        }
         $this->realtime->notifyFileUploaded($group, $user, $file);
         $this->realtime->catalogChanged($group, $user, 'file_uploaded');
 
@@ -428,6 +452,7 @@ final class FileGroupController extends AbstractController
             return $payload;
         }
         $payload['createdFileId'] = (int) $file->getId();
+        $payload['createdFileName'] = $file->getOriginalName();
 
         return $this->json($payload, Response::HTTP_CREATED);
     }
@@ -472,6 +497,7 @@ final class FileGroupController extends AbstractController
             }
             $folder = $found;
         }
+        $name = UniqueFileName::resolveFileName($name, $this->siblingFileNames($group, $folder));
         try {
             $file = $this->storage->store($group, $upload, $name, $folder);
         } catch (\RuntimeException) {
@@ -482,10 +508,22 @@ final class FileGroupController extends AbstractController
             $file->addWriter($user);
         }
         $this->em->persist($file);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (\Throwable $e) {
+            $this->storage->deleteFile($file);
+            throw $e;
+        }
         $this->realtime->notifyFileUploaded($group, $user, $file);
 
-        return $this->respondChanged($group, $user, $folderId, 'file_uploaded', Response::HTTP_CREATED);
+        return $this->respondChanged(
+            $group,
+            $user,
+            $folderId,
+            'file_uploaded',
+            Response::HTTP_CREATED,
+            ['uploadedFileName' => $file->getOriginalName()],
+        );
     }
 
     #[Route('/{groupId}/files/{fileId}', name: 'spa_api_file_groups_file_delete', requirements: ['groupId' => '\d+', 'fileId' => '\d+'], methods: ['DELETE'])]
@@ -541,10 +579,68 @@ final class FileGroupController extends AbstractController
             }
             $folder = $found;
         }
+        $resolvedName = UniqueFileName::resolveFileName(
+            $file->getOriginalName(),
+            $this->siblingFileNames($group, $folder, $fileId),
+        );
         $file->setFolder($folder);
+        $file->setOriginalName($resolvedName);
         $this->em->flush();
 
-        return $this->respondChanged($group, $user, $folderId, 'file_moved');
+        return $this->respondChanged(
+            $group,
+            $user,
+            $folderId,
+            'file_moved',
+            extra: ['movedFileName' => $resolvedName],
+        );
+    }
+
+    #[Route('/{groupId}/files/{fileId}', name: 'spa_api_file_groups_file_rename', requirements: ['groupId' => '\d+', 'fileId' => '\d+'], methods: ['PATCH'])]
+    public function renameFile(int $groupId, int $fileId, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        $user = $this->user($user);
+        $group = $this->readable($groupId, $user);
+        if ($group instanceof JsonResponse) {
+            return $group;
+        }
+        $file = $this->fileIn($group, $fileId);
+        if ($file instanceof JsonResponse) {
+            return $file;
+        }
+        if (!$this->access->canRenameFile($file, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+        $body = $this->jsonBody($request);
+        if ($body instanceof JsonResponse) {
+            return $body;
+        }
+        $rawName = $body['name'] ?? null;
+        if (!is_string($rawName) || trim($rawName) === '') {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_NAME_REQUIRED], Response::HTTP_BAD_REQUEST);
+        }
+        $candidate = UniqueFileName::renameWithStoredExtension($rawName, $file->getStoredName());
+        if ($candidate === null) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_NAME_INVALID], Response::HTTP_BAD_REQUEST);
+        }
+
+        $folder = $file->getFolder();
+        $resolvedName = UniqueFileName::resolveFileName(
+            $candidate,
+            $this->siblingFileNames($group, $folder, $fileId),
+        );
+        $file->setOriginalName($resolvedName);
+        $this->em->flush();
+
+        $folderId = $request->query->getInt('folderId') ?: (int) ($folder?->getId() ?? 0);
+
+        return $this->respondChanged(
+            $group,
+            $user,
+            $folderId,
+            'file_renamed',
+            extra: ['renamedFileName' => $resolvedName],
+        );
     }
 
     #[Route('/{groupId}/files/{fileId}/content', name: 'spa_api_file_groups_file_content', requirements: ['groupId' => '\d+', 'fileId' => '\d+'], methods: ['GET'])]
@@ -734,26 +830,33 @@ final class FileGroupController extends AbstractController
         return null;
     }
 
-    private function respond(FileGroup $group, User $user, int $folderId, int $status = 200): JsonResponse
+    /**
+     * @param array<string, mixed> $extra
+     */
+    private function respond(FileGroup $group, User $user, int $folderId, int $status = 200, array $extra = []): JsonResponse
     {
         $payload = $this->detail($group, $user, $folderId);
         if ($payload instanceof JsonResponse) {
             return $payload;
         }
 
-        return $this->json($payload, $status);
+        return $this->json([...$payload, ...$extra], $status);
     }
 
+    /**
+     * @param array<string, mixed> $extra
+     */
     private function respondChanged(
         FileGroup $group,
         User $actor,
         int $folderId,
         string $event,
         int $status = 200,
+        array $extra = [],
     ): JsonResponse {
         $this->realtime->catalogChanged($group, $actor, $event);
 
-        return $this->respond($group, $actor, $folderId, $status);
+        return $this->respond($group, $actor, $folderId, $status, $extra);
     }
 
     /** @return array<string, mixed>|JsonResponse */
@@ -776,8 +879,18 @@ final class FileGroupController extends AbstractController
                 'parentId' => $folder->getParent() !== null ? (int) $folder->getParent()->getId() : null,
             ];
         }
+        /** @var list<FileGroupFile> $fileRows */
+        $fileRows = $this->em->createQueryBuilder()
+            ->select('f', 'u', 'w')
+            ->from(FileGroupFile::class, 'f')
+            ->leftJoin('f.uploadedBy', 'u')
+            ->leftJoin('f.writers', 'w')
+            ->where('f.group = :group')
+            ->setParameter('group', $group)
+            ->getQuery()
+            ->getResult();
         $files = [];
-        foreach ($group->getFiles() as $file) {
+        foreach ($fileRows as $file) {
             $writers = [];
             foreach ($file->getWriters() as $writer) {
                 $writers[] = $this->access->presentUser($writer);
@@ -789,6 +902,7 @@ final class FileGroupController extends AbstractController
                 'name' => $file->getOriginalName(),
                 'size' => $file->getSize(),
                 'canWrite' => $this->access->canWrite($file, $user),
+                'canRename' => $this->access->canRenameFile($file, $user),
                 'folderId' => $file->getFolder() !== null ? (int) $file->getFolder()->getId() : null,
                 'authorId' => $author instanceof User ? (int) $author->getId() : null,
                 'writers' => $writers,
@@ -964,31 +1078,55 @@ final class FileGroupController extends AbstractController
         return $name;
     }
 
-    private function createdFileName(mixed $value, string $format): ?string
+    /** @return list<string> */
+    private function siblingFolderNames(FileGroup $group, ?FileGroupFolder $parent, ?int $exceptFolderId = null): array
     {
-        if (!is_string($value)) {
-            return null;
-        }
-        $name = str_replace(["\0", '/', '\\', "\r", "\n"], '', $value);
-        $name = trim($name);
-        if ($name === '' || $name === '.' || $name === '..') {
-            return null;
-        }
-        $suffix = '.' . $format;
-        if (str_ends_with(strtolower($name), $suffix)) {
-            $stem = trim(substr($name, 0, -strlen($suffix)));
-        } else {
-            $stem = $name;
-        }
-        if ($stem === '' || $stem === '.' || $stem === '..') {
-            return null;
-        }
-        $maxStem = 255 - strlen($suffix);
-        if (mb_strlen($stem) > $maxStem) {
-            $stem = mb_substr($stem, 0, $maxStem);
+        $parentId = $parent?->getId();
+        $names = [];
+        foreach ($group->getFolders() as $folder) {
+            if ($exceptFolderId !== null && $folder->getId() === $exceptFolderId) {
+                continue;
+            }
+            if ($folder->getParent()?->getId() === $parentId) {
+                $names[] = $folder->getName();
+            }
         }
 
-        return $stem . $suffix;
+        return $names;
+    }
+
+    private function folderNameTaken(FileGroup $group, ?FileGroupFolder $parent, string $name, ?int $exceptFolderId = null): bool
+    {
+        $needle = mb_strtolower(trim($name));
+        foreach ($this->siblingFolderNames($group, $parent, $exceptFolderId) as $existing) {
+            if (mb_strtolower(trim($existing)) === $needle) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> */
+    private function siblingFileNames(FileGroup $group, ?FileGroupFolder $folder, ?int $exceptFileId = null): array
+    {
+        $folderId = $folder?->getId();
+        $names = [];
+        foreach ($group->getFiles() as $file) {
+            if ($exceptFileId !== null && $file->getId() === $exceptFileId) {
+                continue;
+            }
+            if ($file->getFolder()?->getId() === $folderId) {
+                $names[] = $file->getOriginalName();
+            }
+        }
+
+        return $names;
+    }
+
+    private function createdFileName(mixed $value, string $format): ?string
+    {
+        return UniqueFileName::sanitizeFileName($value, $format);
     }
 
     private function authorizationHeader(Request $request): string
@@ -998,20 +1136,6 @@ final class FileGroupController extends AbstractController
 
     private function originalName(UploadedFile $upload): ?string
     {
-        $name = str_replace(["\0", '/', '\\', "\r", "\n"], '', $upload->getClientOriginalName());
-        $name = trim($name);
-        if ($name === '' || $name === '.' || $name === '..') {
-            return null;
-        }
-        if (mb_strlen($name) > 255) {
-            $ext = FileGroupStorage::extension($name);
-            if (strlen($ext) > 20) {
-                $ext = '';
-            }
-            $suffix = $ext === '' ? '' : '.' . $ext;
-            $name = mb_substr($name, 0, 255 - strlen($suffix)) . $suffix;
-        }
-
-        return $name;
+        return UniqueFileName::sanitizeFileName($upload->getClientOriginalName());
     }
 }

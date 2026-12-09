@@ -115,7 +115,9 @@ final class SpaApiError
     public const FILE_GROUP_NOT_FOUND = 'file_group_not_found';
     public const FILE_GROUP_NAME_REQUIRED = 'file_group_name_required';
     public const FILE_GROUP_FOLDER_NOT_FOUND = 'file_group_folder_not_found';
+    public const FILE_GROUP_FOLDER_EXISTS = 'file_group_folder_exists';
     public const FILE_GROUP_FILE_NOT_FOUND = 'file_group_file_not_found';
+    public const FILE_GROUP_FILE_NAME_INVALID = 'file_group_file_name_invalid';
     public const FILE_GROUP_FILE_TYPE = 'file_group_file_type';
     public const FILE_GROUP_FILE_TOO_LARGE = 'file_group_file_too_large';
     public const FILE_GROUP_EXCALIDRAW_INVALID = 'file_group_excalidraw_invalid';

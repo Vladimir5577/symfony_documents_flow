@@ -91,6 +91,11 @@ class FileGroupFile
         return $this->originalName;
     }
 
+    public function setOriginalName(string $originalName): void
+    {
+        $this->originalName = $originalName;
+    }
+
     public function getStoredName(): string
     {
         return $this->storedName;

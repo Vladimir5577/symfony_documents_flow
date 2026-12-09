@@ -44,6 +44,19 @@ final class FileGroupAccess
             || $file->getWriters()->contains($user);
     }
 
+    public function canRenameFile(FileGroupFile $file, User $user): bool
+    {
+        $group = $file->getGroup();
+        if (!$this->canRead($group, $user)) {
+            return false;
+        }
+
+        $author = $file->getUploadedBy();
+
+        return $this->isOwner($group, $user)
+            || ($author instanceof User && $author->getId() === $user->getId());
+    }
+
     /** @return array{id: int, fullName: string} */
     public function presentUser(User $user): array
     {

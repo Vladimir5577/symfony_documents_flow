@@ -43,14 +43,19 @@ final class FileGroupAccessTest extends TestCase
         $file->addWriter($author);
 
         self::assertTrue($access->canWrite($file, $author));
+        self::assertTrue($access->canRenameFile($file, $author));
+        self::assertTrue($access->canRenameFile($file, $owner));
         self::assertFalse($access->canWrite($file, $other));
+        self::assertFalse($access->canRenameFile($file, $other));
 
         $file->addWriter($other);
         self::assertTrue($access->canWrite($file, $other));
+        self::assertFalse($access->canRenameFile($file, $other));
 
         $group->removeMember($author);
         self::assertFalse($access->canUpload($group, $author));
         self::assertFalse($access->canWrite($file, $author));
+        self::assertFalse($access->canRenameFile($file, $author));
     }
 
     private function user(int $id): User

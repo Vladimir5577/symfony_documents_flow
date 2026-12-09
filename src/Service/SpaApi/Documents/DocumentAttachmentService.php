@@ -11,6 +11,7 @@ use App\Repository\Document\DocumentFileSignatureRepository;
 use App\Repository\Document\FileRepository;
 use App\Service\Document\Convertor\DocxToPdfConvertorService;
 use App\Service\Document\DocumentFileStorage;
+use App\Service\File\UniqueFileName;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -55,7 +56,12 @@ final class DocumentAttachmentService
         $document->addFile($fileEntity);
         $document->setUpdatedAt(new \DateTimeImmutable());
         $this->entityManager->persist($fileEntity);
-        $this->entityManager->flush();
+        try {
+            $this->entityManager->flush();
+        } catch (\Throwable $e) {
+            $this->storage->delete(DocumentFileStorage::attachmentKey($fileEntity));
+            throw $e;
+        }
 
         return $fileEntity;
     }
@@ -178,18 +184,6 @@ final class DocumentAttachmentService
      */
     private function uniqueDisplayName(Document $document, string $requested, ?int $exceptFileId = null): string
     {
-        $requested = trim($requested);
-        if ($requested === '') {
-            $requested = 'file';
-        }
-
-        $ext = pathinfo($requested, PATHINFO_EXTENSION);
-        $base = pathinfo($requested, PATHINFO_FILENAME);
-        if ($base === '') {
-            $base = $requested;
-            $ext = '';
-        }
-
         $taken = [];
         foreach ($document->getFiles() as $file) {
             if (!$file instanceof File) {
@@ -200,27 +194,11 @@ final class DocumentAttachmentService
             }
             $name = $this->displayName($file);
             if ($name !== '') {
-                $taken[mb_strtolower(pathinfo($name, PATHINFO_FILENAME))] = true;
+                $taken[] = $name;
             }
         }
 
-        if (!isset($taken[mb_strtolower($base)])) {
-            return $base . ($ext !== '' ? '.' . $ext : '');
-        }
-
-        $root = preg_replace('/\s+\(\d+\)$/u', '', $base);
-        if (!is_string($root) || $root === '') {
-            $root = $base;
-        }
-
-        for ($i = 1; ; $i++) {
-            $suffix = sprintf(' (%d)', $i);
-            $maxBase = max(1, 255 - mb_strlen($suffix) - ($ext !== '' ? mb_strlen($ext) + 1 : 0));
-            $candidate = mb_substr($root, 0, $maxBase) . $suffix;
-            if (!isset($taken[mb_strtolower($candidate)])) {
-                return $candidate . ($ext !== '' ? '.' . $ext : '');
-            }
-        }
+        return UniqueFileName::resolveFileName($requested, $taken, ignoreExtension: true);
     }
 
     /**
