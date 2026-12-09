@@ -24,9 +24,6 @@ final class SpaApiError
     public const UPDATE_FIELDS_REQUIRED = 'update_fields_required';
     public const USER_NOT_FOUND = 'user_not_found';
     public const DOCUMENT_NOT_FOUND = 'document_not_found';
-    public const BOARD_NOT_FOUND = 'board_not_found';
-    public const BOARD_TITLE_REQUIRED = 'board_title_required';
-    public const BOARD_SCENE_TOO_LARGE = 'board_scene_too_large';
     public const DOCUMENT_TYPE_NOT_FOUND = 'document_type_not_found';
     public const DOCUMENT_NAME_REQUIRED = 'document_name_required';
     public const DOCUMENT_INVALID_STATUS = 'document_invalid_status';
@@ -121,6 +118,7 @@ final class SpaApiError
     public const FILE_GROUP_FILE_NOT_FOUND = 'file_group_file_not_found';
     public const FILE_GROUP_FILE_TYPE = 'file_group_file_type';
     public const FILE_GROUP_FILE_TOO_LARGE = 'file_group_file_too_large';
+    public const FILE_GROUP_EXCALIDRAW_INVALID = 'file_group_excalidraw_invalid';
     public const FILE_GROUP_MEMBER_NOT_FOUND = 'file_group_member_not_found';
     public const FILE_GROUP_OWNER_NOT_MEMBER = 'file_group_owner_not_member';
     public const FILE_GROUP_EDITOR_FAILED = 'file_group_editor_failed';

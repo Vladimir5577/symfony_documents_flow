@@ -39,6 +39,18 @@ final class FileGroupStorage
         'webp' => 'image/webp',
     ];
 
+    public const EXCALIDRAW_EXT = 'excalidraw';
+    public const EXCALIDRAW_MIME = 'application/json';
+
+    /** @var list<string> */
+    public const CREATABLE_FORMATS = [
+        self::EXCALIDRAW_EXT,
+        'docx',
+        'xlsx',
+        'pptx',
+        'pdf',
+    ];
+
     public function __construct(
         #[Autowire('%private_upload_dir%')]
         private readonly string $uploadDir,
@@ -90,6 +102,9 @@ final class FileGroupStorage
     public static function mime(string $name): string
     {
         $ext = self::extension($name);
+        if ($ext === self::EXCALIDRAW_EXT) {
+            return self::EXCALIDRAW_MIME;
+        }
 
         return self::OFFICE[$ext][0] ?? self::IMAGES[$ext] ?? 'application/octet-stream';
     }
@@ -99,20 +114,57 @@ final class FileGroupStorage
         return self::OFFICE[self::extension($name)][1] ?? null;
     }
 
+    public static function isExcalidraw(string $name): bool
+    {
+        return self::extension($name) === self::EXCALIDRAW_EXT;
+    }
+
+    /**
+     * @throws \RuntimeException при сбое putObject
+     */
+    public function storeBytes(FileGroup $group, string $bytes, string $originalName, ?FileGroupFolder $folder): FileGroupFile
+    {
+        return $this->storeObject($group, ['Body' => $bytes], strlen($bytes), $originalName, $folder);
+    }
+
+    public function readBytes(FileGroupFile $file): ?string
+    {
+        $object = $this->locate($file);
+        if ($object === null) {
+            return null;
+        }
+
+        return (string) $object['Body'];
+    }
+
     /**
      * @throws \RuntimeException при сбое putObject
      */
     public function store(FileGroup $group, UploadedFile $upload, string $originalName, ?FileGroupFolder $folder): FileGroupFile
     {
-        $size = (int) $upload->getSize();
+        return $this->storeObject($group, ['SourceFile' => $upload->getPathname()], (int) $upload->getSize(), $originalName, $folder);
+    }
+
+    /**
+     * @param array<string, mixed> $source
+     *
+     * @throws \RuntimeException при сбое putObject
+     */
+    private function storeObject(
+        FileGroup $group,
+        array $source,
+        int $size,
+        string $originalName,
+        ?FileGroupFolder $folder,
+    ): FileGroupFile {
         $storageKey = $this->objectKey($group, $originalName);
 
         try {
             $this->s3->putObject([
                 'Bucket' => $this->bucket,
                 'Key' => $storageKey,
-                'SourceFile' => $upload->getPathname(),
                 'ContentType' => self::mime($originalName),
+                ...$source,
             ]);
         } catch (S3Exception $e) {
             throw new \RuntimeException('file_group_upload', 0, $e);
