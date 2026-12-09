@@ -12,6 +12,8 @@ final class FileGroupExcalidrawSession
 {
     private const RELAY_BASE_URL = 'http://file_editors_excalidraw_onlyoffice_and_other:3010';
 
+    private bool $unreachable = false;
+
     /** @param list<int> $userIds */
     public function dropUsers(int $groupId, int $fileId, array $userIds, string $authorizationHeader): void
     {
@@ -32,6 +34,9 @@ final class FileGroupExcalidrawSession
     /** @param array<string, mixed> $body */
     private function postRevoke(int $groupId, int $fileId, array $body, string $authorizationHeader): void
     {
+        if ($this->unreachable) {
+            return;
+        }
         $payload = json_encode($body);
         if ($payload === false) {
             return;
@@ -55,6 +60,8 @@ final class FileGroupExcalidrawSession
                 'ignore_errors' => true,
             ],
         ]);
-        @file_get_contents($url, false, $context);
+        if (@file_get_contents($url, false, $context) === false) {
+            $this->unreachable = true;
+        }
     }
 }
