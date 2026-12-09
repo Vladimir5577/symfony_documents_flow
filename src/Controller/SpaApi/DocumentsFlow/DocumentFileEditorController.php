@@ -9,6 +9,7 @@ use App\Entity\Document\Document;
 use App\Entity\Document\File;
 use App\Entity\User\User;
 use App\Repository\Document\DocumentRepository;
+use App\Repository\User\UserRepository;
 use App\Service\Document\DocumentFileStorage;
 use App\Service\OnlyOffice\BlankPdf;
 use App\Service\OnlyOffice\BlankPresentation;
@@ -83,6 +84,7 @@ final class DocumentFileEditorController extends AbstractController
 
     public function __construct(
         private readonly DocumentRepository $documents,
+        private readonly UserRepository $users,
         private readonly DocumentAccessService $access,
         private readonly DocumentAttachmentService $attachments,
         private readonly DocumentFileStorage $storage,
@@ -115,7 +117,8 @@ final class DocumentFileEditorController extends AbstractController
             if ($expectedType === null || $format !== 'docx' || $document->getDocumentType()?->getName() !== $expectedType) {
                 return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_BAD_REQUEST);
             }
-            $path = DocxBlank::create($template);
+            $autofill = $this->requestedAutofill($request);
+            $path = DocxBlank::create($template, $autofill ? $user : null, $this->findGeneralDirector());
         } else {
             $path = match ($format) {
                 'xlsx' => $this->blankXlsx(),
@@ -156,7 +159,7 @@ final class DocumentFileEditorController extends AbstractController
     }
 
     #[Route('/spa/api/documents-flow/office-templates/{template}', name: 'spa_api_documents_flow_office_template_preview', requirements: ['template' => '[a-z-]+'], methods: ['GET'])]
-    public function template(string $template, #[CurrentUser] ?User $user): Response
+    public function template(string $template, Request $request, #[CurrentUser] ?User $user): Response
     {
         if (!$user instanceof User) {
             throw $this->createAccessDeniedException();
@@ -167,7 +170,8 @@ final class DocumentFileEditorController extends AbstractController
             return $this->json(['error' => SpaApiError::DOCUMENT_VALIDATION_FAILED], Response::HTTP_NOT_FOUND);
         }
 
-        $path = DocxBlank::create($template);
+        $autofill = $request->query->getBoolean('autofill', true);
+        $path = DocxBlank::create($template, $autofill ? $user : null, $this->findGeneralDirector());
         if ($path === null) {
             return $this->json(['error' => SpaApiError::FILE_NOT_FOUND_ON_DISK], Response::HTTP_NOT_FOUND);
         }
@@ -605,6 +609,21 @@ final class DocumentFileEditorController extends AbstractController
         $template = $data['template'] ?? null;
 
         return is_string($template) && $template !== '' ? $template : null;
+    }
+
+    private function requestedAutofill(Request $request): bool
+    {
+        $data = json_decode($request->getContent(), true);
+        if (!is_array($data) || !array_key_exists('autofill', $data)) {
+            return true;
+        }
+
+        return (bool) $data['autofill'];
+    }
+
+    private function findGeneralDirector(): ?User
+    {
+        return $this->users->findOneBy(['profession' => 'Генеральный директор']);
     }
 
     private function blankDocx(): ?string
