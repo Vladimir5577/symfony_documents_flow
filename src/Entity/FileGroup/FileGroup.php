@@ -49,6 +49,10 @@ class FileGroup
     #[ORM\OneToMany(mappedBy: 'group', targetEntity: FileGroupFile::class, cascade: ['persist', 'remove'], orphanRemoval: true)]
     private Collection $files;
 
+    /** Личный стол «Офис». В списке каталогов не показывается. Один на владельца — частичный индекс в миграции. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $personal = false;
+
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE)]
     private \DateTimeImmutable $createdAt;
 
@@ -130,6 +134,16 @@ class FileGroup
     public function getFiles(): Collection
     {
         return $this->files;
+    }
+
+    public function isPersonal(): bool
+    {
+        return $this->personal;
+    }
+
+    public function markPersonal(): void
+    {
+        $this->personal = true;
     }
 
     public function getCreatedAt(): \DateTimeImmutable

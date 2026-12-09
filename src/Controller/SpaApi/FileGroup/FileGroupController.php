@@ -9,6 +9,7 @@ use App\Entity\FileGroup\FileGroup;
 use App\Entity\FileGroup\FileGroupFile;
 use App\Entity\FileGroup\FileGroupFolder;
 use App\Entity\User\User;
+use App\Repository\User\UserRepository;
 use App\Service\File\UniqueFileName;
 use App\Service\FileGroup\BlankFileFactory;
 use App\Service\FileGroup\ExcalidrawFileCodec;
@@ -18,6 +19,7 @@ use App\Service\FileGroup\FileGroupExcalidrawSession;
 use App\Service\FileGroup\FileGroupImageUrlGenerator;
 use App\Service\FileGroup\FileGroupRealtime;
 use App\Service\FileGroup\FileGroupStorage;
+use App\Service\OnlyOffice\DocxBlank;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -35,6 +37,7 @@ final class FileGroupController extends AbstractController
 {
     public function __construct(
         private readonly EntityManagerInterface $em,
+        private readonly UserRepository $users,
         private readonly FileGroupAccess $access,
         private readonly FileGroupStorage $storage,
         private readonly FileGroupImageUrlGenerator $imageUrls,
@@ -48,6 +51,7 @@ final class FileGroupController extends AbstractController
     public function list(#[CurrentUser] ?User $user): JsonResponse
     {
         $user = $this->user($user);
+        $personal = $this->ensurePersonalGroup($user);
         // MEMBER OF — без join members: иначе Doctrine гидрирует коллекцию
         // только текущим пользователем и memberCount становится 1.
         /** @var list<FileGroup> $rows */
@@ -55,12 +59,13 @@ final class FileGroupController extends AbstractController
             ->select('g', 'o')
             ->from(FileGroup::class, 'g')
             ->join('g.owner', 'o')
-            ->where('g.owner = :user OR :user MEMBER OF g.members')
+            ->where('g.personal = false')
+            ->andWhere('g.owner = :user OR :user MEMBER OF g.members')
             ->setParameter('user', $user)
             ->orderBy('g.createdAt', 'DESC')
             ->getQuery()
             ->getResult();
-        $groups = [];
+        $groups = [$this->summary($personal, $user)];
         foreach ($rows as $group) {
             $groups[] = $this->summary($group, $user);
         }
@@ -107,6 +112,10 @@ final class FileGroupController extends AbstractController
         if ($group instanceof JsonResponse) {
             return $group;
         }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
+        }
         $body = $this->jsonBody($request);
         if ($body instanceof JsonResponse) {
             return $body;
@@ -130,6 +139,10 @@ final class FileGroupController extends AbstractController
         if ($group instanceof JsonResponse) {
             return $group;
         }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
+        }
         $files = $group->getFiles()->toArray();
         $auth = $this->authorizationHeader($request);
         foreach ($files as $file) {
@@ -152,6 +165,10 @@ final class FileGroupController extends AbstractController
         $group = $this->manageable($groupId, $user);
         if ($group instanceof JsonResponse) {
             return $group;
+        }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
         }
         $body = $this->jsonBody($request);
         if ($body instanceof JsonResponse) {
@@ -188,6 +205,10 @@ final class FileGroupController extends AbstractController
         $group = $selfLeave ? $this->readable($groupId, $user) : $this->manageable($groupId, $user);
         if ($group instanceof JsonResponse) {
             return $group;
+        }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
         }
         if ($selfLeave && $this->access->isOwner($group, $user)) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_OWNER_NOT_MEMBER], Response::HTTP_BAD_REQUEST);
@@ -233,6 +254,10 @@ final class FileGroupController extends AbstractController
         $group = $this->manageable($groupId, $user);
         if ($group instanceof JsonResponse) {
             return $group;
+        }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
         }
         $member = $this->member($group, $userId);
         if (!$member instanceof User) {
@@ -410,7 +435,18 @@ final class FileGroupController extends AbstractController
         if (!in_array($format, FileGroupStorage::CREATABLE_FORMATS, true)) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TYPE], Response::HTTP_BAD_REQUEST);
         }
-        $name = $this->createdFileName($body['name'] ?? null, $format);
+        $template = is_string($body['template'] ?? null) ? trim($body['template']) : null;
+        if ($template === '') {
+            $template = null;
+        }
+        if ($template !== null && ($format !== 'docx' || DocxBlank::documentType($template) === null)) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TYPE], Response::HTTP_BAD_REQUEST);
+        }
+        $rawName = $body['name'] ?? null;
+        if ($template !== null && (!is_string($rawName) || trim($rawName) === '')) {
+            $rawName = DocxBlank::documentType($template);
+        }
+        $name = $this->createdFileName($rawName, $format);
         if ($name === null) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_NAME_REQUIRED], Response::HTTP_BAD_REQUEST);
         }
@@ -423,7 +459,12 @@ final class FileGroupController extends AbstractController
             }
             $folder = $found;
         }
-        $bytes = BlankFileFactory::createBytes($format);
+        if ($template !== null) {
+            $autofill = array_key_exists('autofill', $body) ? (bool) $body['autofill'] : true;
+            $bytes = $this->templateBytes($template, $autofill ? $user : null);
+        } else {
+            $bytes = BlankFileFactory::createBytes($format);
+        }
         if ($bytes === null) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
         }
@@ -444,7 +485,9 @@ final class FileGroupController extends AbstractController
             $this->storage->deleteFile($file);
             throw $e;
         }
-        $this->realtime->notifyFileUploaded($group, $user, $file);
+        if (!$group->isPersonal()) {
+            $this->realtime->notifyFileUploaded($group, $user, $file);
+        }
         $this->realtime->catalogChanged($group, $user, 'file_uploaded');
 
         $payload = $this->detail($group, $user, $folderId);
@@ -514,7 +557,9 @@ final class FileGroupController extends AbstractController
             $this->storage->deleteFile($file);
             throw $e;
         }
-        $this->realtime->notifyFileUploaded($group, $user, $file);
+        if (!$group->isPersonal()) {
+            $this->realtime->notifyFileUploaded($group, $user, $file);
+        }
 
         return $this->respondChanged(
             $group,
@@ -694,6 +739,10 @@ final class FileGroupController extends AbstractController
         if ($group instanceof JsonResponse) {
             return $group;
         }
+        $locked = $this->personalLocked($group);
+        if ($locked instanceof JsonResponse) {
+            return $locked;
+        }
         $file = $this->fileIn($group, $fileId);
         if ($file instanceof JsonResponse) {
             return $file;
@@ -797,6 +846,69 @@ final class FileGroupController extends AbstractController
         }
 
         return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+    }
+
+    /** Личный каталог «Мои файлы» не шарится, не переименовывается и не удаляется. */
+    private function personalLocked(FileGroup $group): ?JsonResponse
+    {
+        if (!$group->isPersonal()) {
+            return null;
+        }
+
+        return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+    }
+
+    private function ensurePersonalGroup(User $user): FileGroup
+    {
+        $repo = $this->em->getRepository(FileGroup::class);
+        $group = $repo->findOneBy([
+            'owner' => $user,
+            'personal' => true,
+        ]);
+        if ($group instanceof FileGroup) {
+            if ($group->getName() === 'Офис') {
+                $group->setName('Мои файлы');
+                $this->em->flush();
+            }
+
+            return $group;
+        }
+
+        // Частичный индекс uniq_file_group_personal_owner: ON CONFLICT защищает от гонки при одновременном первом заходе.
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO file_group (name, owner_id, personal, created_at) VALUES (:name, :ownerId, true, :createdAt) ON CONFLICT (owner_id) WHERE personal DO NOTHING',
+            [
+                'name' => 'Мои файлы',
+                'ownerId' => (int) $user->getId(),
+                'createdAt' => (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+            ],
+        );
+
+        $group = $repo->findOneBy([
+            'owner' => $user,
+            'personal' => true,
+        ]);
+        if (!$group instanceof FileGroup) {
+            throw new \RuntimeException('Personal file group could not be initialized.');
+        }
+
+        return $group;
+    }
+
+    private function templateBytes(string $template, ?User $author): ?string
+    {
+        $director = $this->users->findOneBy(['profession' => 'Генеральный директор']);
+        $path = DocxBlank::create($template, $author, $director);
+        if ($path === null) {
+            return null;
+        }
+        try {
+            $bytes = @file_get_contents($path);
+
+            return $bytes === false ? null : $bytes;
+        } finally {
+            @unlink($path);
+        }
     }
 
     private function folderIn(FileGroup $group, int $folderId): FileGroupFolder|JsonResponse
@@ -928,6 +1040,7 @@ final class FileGroupController extends AbstractController
                 'canUpload' => $this->access->canUpload($group, $user),
                 'owner' => $this->access->presentUser($group->getOwner()),
                 'createdAt' => $group->getCreatedAt()->format(\DateTimeInterface::ATOM),
+                'personal' => $group->isPersonal(),
             ],
             'folderId' => $current?->getId(),
             'breadcrumbs' => $this->breadcrumbs($current),
@@ -963,6 +1076,7 @@ final class FileGroupController extends AbstractController
      *     id: int,
      *     name: string,
      *     isOwner: bool,
+     *     personal: bool,
      *     memberCount: int,
      *     createdAt: string,
      *     owner: array{id: int, fullName: string}
@@ -974,6 +1088,7 @@ final class FileGroupController extends AbstractController
             'id' => (int) $group->getId(),
             'name' => $group->getName(),
             'isOwner' => $this->access->isOwner($group, $user),
+            'personal' => $group->isPersonal(),
             'memberCount' => $group->getMembers()->count(),
             'createdAt' => $group->getCreatedAt()->format(\DateTimeInterface::ATOM),
             'owner' => $this->access->presentUser($group->getOwner()),
