@@ -17,8 +17,9 @@ final class DocxBlank
     private const DEFAULT_DIRECTOR_IOF = 'И.В. Ширяев';
     private const DEFAULT_DIRECTOR_FIO_DAT = 'Ширяеву И.В.';
     private const BLANK_SHORT = '_______________';
+    private const BLANK_PROFESSION = '______________________';
     private const BLANK_LONG = '______________________________';
-    private const BLANK_NOTE_LINE = '____________';
+    private const BLANK_NOTE_LINE = '_______________';
     private const BLANK_DATE_WORDS = '«____» ________ 202__ г.';
     private const BLANK_DATE_NUMERIC = '____________';
 
@@ -114,12 +115,8 @@ final class DocxBlank
 
         $isNote = $template === 'service-note' || $template === 'report-note';
         $authorIofBlank = $isNote ? self::BLANK_NOTE_LINE : self::BLANK_SHORT;
-        $authorFioBlank = ($template === 'directive' || $template === 'decision') ? self::BLANK_SHORT : self::BLANK_LONG;
-        $authorProfessionBlank = match ($template) {
-            'service-note' => 'Первый заместитель генерального директора',
-            'report-note' => 'Должность руководителя подразделения',
-            default => self::BLANK_SHORT,
-        };
+        $authorFioBlank = self::BLANK_LONG;
+        $authorProfessionBlank = self::BLANK_PROFESSION;
 
         $authorIof = $author !== null ? (self::formatIof($author) ?: $authorIofBlank) : $authorIofBlank;
         $authorFio = $author !== null ? (self::formatFio($author) ?: $authorFioBlank) : $authorFioBlank;
@@ -218,8 +215,17 @@ final class DocxBlank
         if (str_ends_with($lower, 'ова') || str_ends_with($lower, 'ева') || str_ends_with($lower, 'ина')) {
             return mb_substr($lastname, 0, -1) . 'ой';
         }
-        if (str_ends_with($lower, 'ий') || str_ends_with($lower, 'ый')) {
+        if (str_ends_with($lower, 'ая')) {
+            return mb_substr($lastname, 0, -2) . 'ой';
+        }
+        if (str_ends_with($lower, 'ий') || str_ends_with($lower, 'ый') || str_ends_with($lower, 'ой')) {
             return mb_substr($lastname, 0, -2) . 'ому';
+        }
+        if (str_ends_with($lower, 'ия')) {
+            return mb_substr($lastname, 0, -1) . 'и';
+        }
+        if (str_ends_with($lower, 'а') || str_ends_with($lower, 'я')) {
+            return mb_substr($lastname, 0, -1) . 'е';
         }
 
         return $lastname;
