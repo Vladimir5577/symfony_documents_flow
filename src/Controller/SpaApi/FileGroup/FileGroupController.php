@@ -983,8 +983,16 @@ final class FileGroupController extends AbstractController
             $current = $found;
         }
         // Дерево целиком: сайд-панель показывает структуру, а не только текущую папку.
+        /** @var list<FileGroupFolder> $folderRows */
+        $folderRows = $this->em->createQueryBuilder()
+            ->select('folder')
+            ->from(FileGroupFolder::class, 'folder')
+            ->where('folder.group = :group')
+            ->setParameter('group', $group)
+            ->getQuery()
+            ->getResult();
         $folders = [];
-        foreach ($group->getFolders() as $folder) {
+        foreach ($folderRows as $folder) {
             $folders[] = [
                 'id' => (int) $folder->getId(),
                 'name' => $folder->getName(),
