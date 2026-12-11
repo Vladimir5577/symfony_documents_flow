@@ -76,6 +76,11 @@ class FileGroupFile
         return $this->group;
     }
 
+    public function setGroup(FileGroup $group): void
+    {
+        $this->group = $group;
+    }
+
     public function getFolder(): ?FileGroupFolder
     {
         return $this->folder;

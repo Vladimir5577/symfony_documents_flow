@@ -50,6 +50,11 @@ class FileGroupFolder
         return $this->group;
     }
 
+    public function setGroup(FileGroup $group): void
+    {
+        $this->group = $group;
+    }
+
     public function getParent(): ?self
     {
         return $this->parent;

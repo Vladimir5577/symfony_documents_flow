@@ -65,9 +65,11 @@ final class FileGroupController extends AbstractController
             ->orderBy('g.createdAt', 'DESC')
             ->getQuery()
             ->getResult();
-        $groups = [$this->summary($personal, $user)];
-        foreach ($rows as $group) {
-            $groups[] = $this->summary($group, $user);
+        $allGroups = [$personal, ...$rows];
+        $folderCounts = $this->folderCountsByGroup($allGroups);
+        $groups = [];
+        foreach ($allGroups as $group) {
+            $groups[] = $this->summary($group, $user, $folderCounts[(int) $group->getId()] ?? 0);
         }
 
         return $this->json(['groups' => $groups]);
@@ -285,6 +287,35 @@ final class FileGroupController extends AbstractController
         }
 
         return $this->respondChanged($group, $user, (int) ($body['folderId'] ?? 0), 'member_upload');
+    }
+
+    #[Route('/{groupId}/folders', name: 'spa_api_file_groups_folders_list', requirements: ['groupId' => '\d+'], methods: ['GET'])]
+    public function listFolders(int $groupId, #[CurrentUser] ?User $user): JsonResponse
+    {
+        $user = $this->user($user);
+        $group = $this->readable($groupId, $user);
+        if ($group instanceof JsonResponse) {
+            return $group;
+        }
+        /** @var list<array{id: int|string, name: string, parentId: int|string|null}> $rows */
+        $rows = $this->em->createQueryBuilder()
+            ->select('f.id AS id', 'f.name AS name', 'IDENTITY(f.parent) AS parentId')
+            ->from(FileGroupFolder::class, 'f')
+            ->where('f.group = :group')
+            ->setParameter('group', $group)
+            ->getQuery()
+            ->getArrayResult();
+        $folders = [];
+        foreach ($rows as $row) {
+            $folders[] = [
+                'id' => (int) $row['id'],
+                'name' => (string) $row['name'],
+                'parentId' => $row['parentId'] !== null ? (int) $row['parentId'] : null,
+            ];
+        }
+        usort($folders, static fn (array $a, array $b): int => strcmp(mb_strtolower($a['name']), mb_strtolower($b['name'])));
+
+        return $this->json(['folders' => $folders]);
     }
 
     #[Route('/{groupId}/folders', name: 'spa_api_file_groups_folder_create', requirements: ['groupId' => '\d+'], methods: ['POST'])]
@@ -731,6 +762,421 @@ final class FileGroupController extends AbstractController
         return $response;
     }
 
+    #[Route('/{groupId}/transfer', name: 'spa_api_file_groups_transfer', requirements: ['groupId' => '\d+'], methods: ['POST'])]
+    public function transfer(int $groupId, Request $request, #[CurrentUser] ?User $user): JsonResponse
+    {
+        $user = $this->user($user);
+        $body = $this->jsonBody($request);
+        if ($body instanceof JsonResponse) {
+            return $body;
+        }
+        $mode = $body['mode'] ?? null;
+        if ($mode !== 'copy' && $mode !== 'move') {
+            return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+        }
+        $targetGroupId = $body['targetGroupId'] ?? null;
+        if (!is_int($targetGroupId) || $targetGroupId <= 0) {
+            return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+        }
+        $targetFolderId = 0;
+        if (array_key_exists('targetFolderId', $body) && $body['targetFolderId'] !== null) {
+            if (!is_int($body['targetFolderId']) || $body['targetFolderId'] < 0) {
+                return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+            }
+            $targetFolderId = $body['targetFolderId'];
+        }
+        $fileIds = $this->parsePositiveIntIds($body, 'fileIds');
+        if ($fileIds instanceof JsonResponse) {
+            return $fileIds;
+        }
+        $folderIds = $this->parsePositiveIntIds($body, 'folderIds');
+        if ($folderIds instanceof JsonResponse) {
+            return $folderIds;
+        }
+        if ($fileIds === [] && $folderIds === []) {
+            return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+        }
+        $sourceFolderId = max(0, $request->query->getInt('folderId'));
+        if (array_key_exists('sourceFolderId', $body) && $body['sourceFolderId'] !== null) {
+            if (!is_int($body['sourceFolderId']) || $body['sourceFolderId'] < 0) {
+                return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+            }
+            $sourceFolderId = $body['sourceFolderId'];
+        }
+
+        $sourceGroup = $this->readable($groupId, $user);
+        if ($sourceGroup instanceof JsonResponse) {
+            return $sourceGroup;
+        }
+        if ($mode === 'move' && !$this->access->isOwner($sourceGroup, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+        $targetGroup = $targetGroupId === $groupId ? $sourceGroup : $this->readable($targetGroupId, $user);
+        if ($targetGroup instanceof JsonResponse) {
+            return $targetGroup;
+        }
+        if (!$this->access->canUpload($targetGroup, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+        if ($folderIds !== [] && !$this->access->isOwner($targetGroup, $user)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $targetFolder = null;
+        if ($targetFolderId > 0) {
+            $foundTargetFolder = $this->folderIn($targetGroup, $targetFolderId);
+            if ($foundTargetFolder instanceof JsonResponse) {
+                return $foundTargetFolder;
+            }
+            $targetFolder = $foundTargetFolder;
+        }
+
+        /** @var array<int, FileGroupFolder> $selectedFoldersById */
+        $selectedFoldersById = [];
+        foreach ($folderIds as $fid) {
+            $foundFolder = $this->folderIn($sourceGroup, $fid);
+            if ($foundFolder instanceof JsonResponse) {
+                return $foundFolder;
+            }
+            $selectedFoldersById[$fid] = $foundFolder;
+        }
+
+        /** @var array<int, FileGroupFile> $selectedFilesById */
+        $selectedFilesById = [];
+        foreach ($fileIds as $fid) {
+            $foundFile = $this->fileIn($sourceGroup, $fid);
+            if ($foundFile instanceof JsonResponse) {
+                return $foundFile;
+            }
+            $selectedFilesById[$fid] = $foundFile;
+        }
+
+        // Важно: читаем папки DQL-запросом, не инициализируя $sourceGroup->getFolders() до flush() (orphanRemoval).
+        /** @var list<FileGroupFolder> $sourceFolders */
+        $sourceFolders = $folderIds !== []
+            ? $this->em->createQueryBuilder()
+                ->select('f')
+                ->from(FileGroupFolder::class, 'f')
+                ->where('f.group = :group')
+                ->setParameter('group', $sourceGroup)
+                ->orderBy('f.id', 'ASC')
+                ->getQuery()
+                ->getResult()
+            : [];
+
+        /** @var array<int, FileGroupFolder> $sourceFoldersById */
+        $sourceFoldersById = [];
+        /** @var array<int, list<FileGroupFolder>> $childrenByParentId */
+        $childrenByParentId = [];
+        foreach ($sourceFolders as $folder) {
+            $id = (int) $folder->getId();
+            $sourceFoldersById[$id] = $folder;
+            $parentId = (int) ($folder->getParent()?->getId() ?? 0);
+            $childrenByParentId[$parentId][] = $folder;
+        }
+
+        /** @var array<int, array<int, true>> $descendantsByRoot */
+        $descendantsByRoot = [];
+        foreach ($folderIds as $fid) {
+            $descendantsByRoot[$fid] = $this->folderIdsUnderList($sourceFolders, $fid);
+        }
+
+        if ($targetGroupId === $groupId && $targetFolder !== null) {
+            foreach ($folderIds as $fid) {
+                if (isset($descendantsByRoot[$fid][$targetFolderId])) {
+                    return $this->json(['error' => SpaApiError::FILE_GROUP_FOLDER_LOOP], Response::HTTP_BAD_REQUEST);
+                }
+            }
+        }
+
+        /** @var list<FileGroupFolder> $topFolders */
+        $topFolders = [];
+        foreach ($folderIds as $fid) {
+            $hasSelectedAncestor = false;
+            foreach ($folderIds as $otherId) {
+                if ($otherId !== $fid && isset($descendantsByRoot[$otherId][$fid])) {
+                    $hasSelectedAncestor = true;
+                    break;
+                }
+            }
+            if (!$hasSelectedAncestor) {
+                $topFolders[] = $selectedFoldersById[$fid];
+            }
+        }
+
+        /** @var array<int, true> $allMovedSubtreeFolderIds */
+        $allMovedSubtreeFolderIds = [];
+        foreach ($topFolders as $topFolder) {
+            $allMovedSubtreeFolderIds += $descendantsByRoot[(int) $topFolder->getId()];
+        }
+
+        /** @var list<FileGroupFile> $topFiles */
+        $topFiles = [];
+        foreach ($selectedFilesById as $file) {
+            $parentFolderId = $file->getFolder()?->getId();
+            if ($parentFolderId === null || !isset($allMovedSubtreeFolderIds[$parentFolderId])) {
+                $topFiles[] = $file;
+            }
+        }
+
+        $responseFolderId = $sourceFolderId;
+        if ($mode === 'move' && $targetGroupId !== $groupId && $sourceFolderId > 0 && isset($allMovedSubtreeFolderIds[$sourceFolderId])) {
+            foreach ($topFolders as $topFolder) {
+                $topId = (int) $topFolder->getId();
+                if (isset($descendantsByRoot[$topId][$sourceFolderId])) {
+                    $responseFolderId = (int) ($topFolder->getParent()?->getId() ?? 0);
+                    break;
+                }
+            }
+        }
+
+        $targetFolderKey = $targetFolder !== null ? (int) $targetFolder->getId() : null;
+        if ($mode === 'move' && $targetGroupId === $groupId) {
+            $topFolders = array_values(array_filter(
+                $topFolders,
+                static fn (FileGroupFolder $f): bool => $f->getParent()?->getId() !== $targetFolderKey,
+            ));
+            $topFiles = array_values(array_filter(
+                $topFiles,
+                static fn (FileGroupFile $f): bool => $f->getFolder()?->getId() !== $targetFolderKey,
+            ));
+            if ($topFolders === [] && $topFiles === []) {
+                return $this->respond($sourceGroup, $user, $responseFolderId, Response::HTTP_OK, [
+                    'mode' => $mode,
+                    'targetGroupId' => $targetGroupId,
+                    'targetFolderId' => $targetFolderKey,
+                    'transferredCount' => 0,
+                    'renamed' => [],
+                ]);
+            }
+        }
+
+        $excludeFolderIds = ($mode === 'move' && $targetGroupId === $groupId)
+            ? array_map(static fn (FileGroupFolder $f): int => (int) $f->getId(), $topFolders)
+            : [];
+        $excludeFileIds = ($mode === 'move' && $targetGroupId === $groupId)
+            ? array_map(static fn (FileGroupFile $f): int => (int) $f->getId(), $topFiles)
+            : [];
+        $takenFolderNames = $topFolders !== [] ? $this->targetFolderNamesDql($targetGroup, $targetFolder, $excludeFolderIds) : [];
+        $takenFileNames = $topFiles !== [] ? $this->targetFileNamesDql($targetGroup, $targetFolder, $excludeFileIds) : [];
+
+        /** @var list<string> $renamed */
+        $renamed = [];
+
+        if ($mode === 'copy') {
+            /** @var array<int, list<FileGroupFile>> $filesByFolderId */
+            $filesByFolderId = [];
+            $subtreeFolderIds = array_keys($allMovedSubtreeFolderIds);
+            if ($subtreeFolderIds !== []) {
+                /** @var list<FileGroupFile> $subtreeFiles */
+                $subtreeFiles = $this->em->createQueryBuilder()
+                    ->select('f')
+                    ->from(FileGroupFile::class, 'f')
+                    ->where('f.group = :group')
+                    ->andWhere('f.folder IN (:folderIds)')
+                    ->setParameter('group', $sourceGroup)
+                    ->setParameter('folderIds', $subtreeFolderIds)
+                    ->orderBy('f.id', 'ASC')
+                    ->getQuery()
+                    ->getResult();
+                foreach ($subtreeFiles as $subtreeFile) {
+                    $fid = $subtreeFile->getFolder()?->getId();
+                    if ($fid !== null) {
+                        $filesByFolderId[$fid][] = $subtreeFile;
+                    }
+                }
+            }
+
+            $isTargetOwner = $this->access->isOwner($targetGroup, $user);
+            /** @var list<FileGroupFile> $createdStorageFiles */
+            $createdStorageFiles = [];
+
+            foreach ($topFolders as $topFolder) {
+                $originalName = $topFolder->getName();
+                $resolvedName = UniqueFileName::resolveFolderName($originalName, $takenFolderNames);
+                $takenFolderNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+
+                $newRoot = new FileGroupFolder($targetGroup, $resolvedName, $targetFolder);
+                $this->em->persist($newRoot);
+
+                $stack = [[$topFolder, $newRoot]];
+                while ($stack !== []) {
+                    [$srcFolder, $dstFolder] = array_pop($stack);
+                    $srcId = (int) $srcFolder->getId();
+
+                    foreach ($filesByFolderId[$srcId] ?? [] as $srcFile) {
+                        $err = $this->copyFileToTarget(
+                            $srcFile,
+                            $targetGroup,
+                            $dstFolder,
+                            $srcFile->getOriginalName(),
+                            $user,
+                            $isTargetOwner,
+                            $createdStorageFiles,
+                        );
+                        if ($err instanceof JsonResponse) {
+                            return $err;
+                        }
+                    }
+
+                    foreach ($childrenByParentId[$srcId] ?? [] as $childSrcFolder) {
+                        $childDstFolder = new FileGroupFolder($targetGroup, $childSrcFolder->getName(), $dstFolder);
+                        $this->em->persist($childDstFolder);
+                        $stack[] = [$childSrcFolder, $childDstFolder];
+                    }
+                }
+            }
+
+            foreach ($topFiles as $topFile) {
+                $originalName = $topFile->getOriginalName();
+                $resolvedName = UniqueFileName::resolveFileName($originalName, $takenFileNames);
+                $takenFileNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+
+                $err = $this->copyFileToTarget(
+                    $topFile,
+                    $targetGroup,
+                    $targetFolder,
+                    $resolvedName,
+                    $user,
+                    $isTargetOwner,
+                    $createdStorageFiles,
+                );
+                if ($err instanceof JsonResponse) {
+                    return $err;
+                }
+            }
+
+            try {
+                $this->em->flush();
+            } catch (\Throwable $e) {
+                $this->storage->deleteFiles($createdStorageFiles);
+                throw $e;
+            }
+
+            $this->realtime->catalogChanged($targetGroup, $user, 'items_copied');
+        } elseif ($targetGroupId === $groupId) {
+            foreach ($topFolders as $topFolder) {
+                $originalName = $topFolder->getName();
+                $resolvedName = UniqueFileName::resolveFolderName($originalName, $takenFolderNames);
+                $takenFolderNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+                $topFolder->setParent($targetFolder);
+                $topFolder->setName($resolvedName);
+            }
+
+            foreach ($topFiles as $topFile) {
+                $originalName = $topFile->getOriginalName();
+                $resolvedName = UniqueFileName::resolveFileName($originalName, $takenFileNames);
+                $takenFileNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+                $topFile->setFolder($targetFolder);
+                $topFile->setOriginalName($resolvedName);
+            }
+
+            $this->em->flush();
+            $this->realtime->catalogChanged($sourceGroup, $user, 'items_moved');
+        } else {
+            foreach ($topFolders as $topFolder) {
+                $originalName = $topFolder->getName();
+                $resolvedName = UniqueFileName::resolveFolderName($originalName, $takenFolderNames);
+                $takenFolderNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+                $topFolder->setParent($targetFolder);
+                $topFolder->setName($resolvedName);
+            }
+
+            foreach (array_keys($allMovedSubtreeFolderIds) as $movedFolderId) {
+                $sourceFoldersById[$movedFolderId]->setGroup($targetGroup);
+            }
+
+            /** @var list<FileGroupFile> $movedFiles */
+            $movedFiles = $topFiles;
+            $subtreeFolderIds = array_keys($allMovedSubtreeFolderIds);
+            if ($subtreeFolderIds !== []) {
+                /** @var list<FileGroupFile> $subtreeFiles */
+                $subtreeFiles = $this->em->createQueryBuilder()
+                    ->select('f')
+                    ->from(FileGroupFile::class, 'f')
+                    ->where('f.group = :group')
+                    ->andWhere('f.folder IN (:folderIds)')
+                    ->setParameter('group', $sourceGroup)
+                    ->setParameter('folderIds', $subtreeFolderIds)
+                    ->getQuery()
+                    ->getResult();
+                foreach ($subtreeFiles as $subtreeFile) {
+                    $movedFiles[] = $subtreeFile;
+                }
+            }
+
+            foreach ($topFiles as $topFile) {
+                $originalName = $topFile->getOriginalName();
+                $resolvedName = UniqueFileName::resolveFileName($originalName, $takenFileNames);
+                $takenFileNames[] = $resolvedName;
+                if ($resolvedName !== $originalName) {
+                    $renamed[] = $resolvedName;
+                }
+                $topFile->setFolder($targetFolder);
+                $topFile->setOriginalName($resolvedName);
+            }
+
+            $isTargetOwner = $this->access->isOwner($targetGroup, $user);
+            $sourceReaderIds = [(int) $sourceGroup->getOwner()->getId()];
+            foreach ($sourceGroup->getMembers() as $member) {
+                $sourceReaderIds[] = (int) $member->getId();
+            }
+            $sourceReaderIds = array_values(array_unique($sourceReaderIds));
+
+            foreach ($movedFiles as $movedFile) {
+                $movedFile->setGroup($targetGroup);
+                foreach ($movedFile->getWriters()->toArray() as $writer) {
+                    $movedFile->removeWriter($writer);
+                }
+                if ($isTargetOwner) {
+                    $movedFile->setUploadedBy(null);
+                } else {
+                    $movedFile->setUploadedBy($user);
+                    $movedFile->addWriter($user);
+                }
+            }
+
+            $this->em->flush();
+
+            $auth = $this->authorizationHeader($request);
+            $sourceGroupId = (int) $sourceGroup->getId();
+            foreach ($movedFiles as $movedFile) {
+                $movedFileId = (int) $movedFile->getId();
+                if (FileGroupStorage::isExcalidraw($movedFile->getStoredName())) {
+                    $this->excalidrawSessions->dropRoom($sourceGroupId, $movedFileId, $auth);
+                } elseif (FileGroupStorage::documentType($movedFile->getStoredName()) !== null) {
+                    $this->sessions->closeSession($movedFileId, $sourceReaderIds);
+                }
+            }
+
+            $this->realtime->catalogChanged($sourceGroup, $user, 'items_moved');
+            $this->realtime->catalogChanged($targetGroup, $user, 'items_moved');
+        }
+
+        return $this->respond($sourceGroup, $user, $responseFolderId, Response::HTTP_OK, [
+            'mode' => $mode,
+            'targetGroupId' => $targetGroupId,
+            'targetFolderId' => $targetFolderKey,
+            'transferredCount' => count($topFolders) + count($topFiles),
+            'renamed' => $renamed,
+        ]);
+    }
+
     #[Route('/{groupId}/files/{fileId}/writers', name: 'spa_api_file_groups_file_writers', requirements: ['groupId' => '\d+', 'fileId' => '\d+'], methods: ['PUT'])]
     public function writers(int $groupId, int $fileId, Request $request, #[CurrentUser] ?User $user): JsonResponse
     {
@@ -1072,24 +1518,55 @@ final class FileGroupController extends AbstractController
     }
 
     /**
+     * @param list<FileGroup> $groups
+     *
+     * @return array<int, int>
+     */
+    private function folderCountsByGroup(array $groups): array
+    {
+        if ($groups === []) {
+            return [];
+        }
+        /** @var list<array{groupId: int|string, cnt: int|string}> $rows */
+        $rows = $this->em->createQueryBuilder()
+            ->select('IDENTITY(f.group) AS groupId', 'COUNT(f.id) AS cnt')
+            ->from(FileGroupFolder::class, 'f')
+            ->where('f.group IN (:groups)')
+            ->setParameter('groups', $groups)
+            ->groupBy('f.group')
+            ->getQuery()
+            ->getArrayResult();
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['groupId']] = (int) $row['cnt'];
+        }
+
+        return $counts;
+    }
+
+    /**
      * @return array{
      *     id: int,
      *     name: string,
      *     isOwner: bool,
+     *     canUpload: bool,
      *     personal: bool,
      *     memberCount: int,
+     *     folderCount: int,
      *     createdAt: string,
      *     owner: array{id: int, fullName: string}
      * }
      */
-    private function summary(FileGroup $group, User $user): array
+    private function summary(FileGroup $group, User $user, ?int $folderCount = null): array
     {
         return [
             'id' => (int) $group->getId(),
             'name' => $group->getName(),
             'isOwner' => $this->access->isOwner($group, $user),
+            'canUpload' => $this->access->canUpload($group, $user),
             'personal' => $group->isPersonal(),
             'memberCount' => $group->getMembers()->count(),
+            'folderCount' => $folderCount ?? $group->getFolders()->count(),
             'createdAt' => $group->getCreatedAt()->format(\DateTimeInterface::ATOM),
             'owner' => $this->access->presentUser($group->getOwner()),
         ];
@@ -1148,8 +1625,18 @@ final class FileGroupController extends AbstractController
     /** @return array<int, true> */
     private function folderIdsUnder(FileGroup $group, int $rootId): array
     {
+        return $this->folderIdsUnderList($group->getFolders()->toArray(), $rootId);
+    }
+
+    /**
+     * @param iterable<FileGroupFolder> $folders
+     *
+     * @return array<int, true>
+     */
+    private function folderIdsUnderList(iterable $folders, int $rootId): array
+    {
         $children = [];
-        foreach ($group->getFolders() as $folder) {
+        foreach ($folders as $folder) {
             $parentId = (int) ($folder->getParent()?->getId() ?? 0);
             $children[$parentId][] = (int) $folder->getId();
         }
@@ -1167,6 +1654,120 @@ final class FileGroupController extends AbstractController
         }
 
         return $ids;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     *
+     * @return list<int>|JsonResponse
+     */
+    private function parsePositiveIntIds(array $body, string $key): array|JsonResponse
+    {
+        if (!array_key_exists($key, $body)) {
+            return [];
+        }
+        $raw = $body[$key];
+        if (!is_array($raw) || !array_is_list($raw)) {
+            return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+        }
+        $ids = [];
+        foreach ($raw as $item) {
+            if (!is_int($item) || $item <= 0) {
+                return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
+            }
+            $ids[] = $item;
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * @param list<int> $excludeIds
+     *
+     * @return list<string>
+     */
+    private function targetFolderNamesDql(FileGroup $group, ?FileGroupFolder $parent, array $excludeIds = []): array
+    {
+        $qb = $this->em->createQueryBuilder()
+            ->select('f.name')
+            ->from(FileGroupFolder::class, 'f')
+            ->where('f.group = :group')
+            ->setParameter('group', $group);
+        if ($parent !== null) {
+            $qb->andWhere('f.parent = :parent')->setParameter('parent', $parent);
+        } else {
+            $qb->andWhere('f.parent IS NULL');
+        }
+        if ($excludeIds !== []) {
+            $qb->andWhere('f.id NOT IN (:excludeIds)')->setParameter('excludeIds', $excludeIds);
+        }
+
+        /** @var list<array{name: string}> $rows */
+        $rows = $qb->getQuery()->getScalarResult();
+
+        return array_column($rows, 'name');
+    }
+
+    /**
+     * @param list<int> $excludeIds
+     *
+     * @return list<string>
+     */
+    private function targetFileNamesDql(FileGroup $group, ?FileGroupFolder $folder, array $excludeIds = []): array
+    {
+        $qb = $this->em->createQueryBuilder()
+            ->select('f.originalName')
+            ->from(FileGroupFile::class, 'f')
+            ->where('f.group = :group')
+            ->setParameter('group', $group);
+        if ($folder !== null) {
+            $qb->andWhere('f.folder = :folder')->setParameter('folder', $folder);
+        } else {
+            $qb->andWhere('f.folder IS NULL');
+        }
+        if ($excludeIds !== []) {
+            $qb->andWhere('f.id NOT IN (:excludeIds)')->setParameter('excludeIds', $excludeIds);
+        }
+
+        /** @var list<array{originalName: string}> $rows */
+        $rows = $qb->getQuery()->getScalarResult();
+
+        return array_column($rows, 'originalName');
+    }
+
+    /**
+     * @param list<FileGroupFile> $createdStorageFiles
+     */
+    private function copyFileToTarget(
+        FileGroupFile $sourceFile,
+        FileGroup $targetGroup,
+        ?FileGroupFolder $destFolder,
+        string $name,
+        User $actor,
+        bool $isTargetOwner,
+        array &$createdStorageFiles,
+    ): ?JsonResponse {
+        $bytes = $this->storage->readBytes($sourceFile);
+        if ($bytes === null) {
+            $this->storage->deleteFiles($createdStorageFiles);
+
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+        try {
+            $copy = $this->storage->storeBytes($targetGroup, $bytes, $name, $destFolder);
+        } catch (\RuntimeException) {
+            $this->storage->deleteFiles($createdStorageFiles);
+
+            return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
+        }
+        $createdStorageFiles[] = $copy;
+        if (!$isTargetOwner) {
+            $copy->setUploadedBy($actor);
+            $copy->addWriter($actor);
+        }
+        $this->em->persist($copy);
+
+        return null;
     }
 
     /** @return array<string, mixed>|JsonResponse */

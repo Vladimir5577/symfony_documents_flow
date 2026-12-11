@@ -15,6 +15,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  */
 final class FileGroupEditorSession
 {
+    private bool $unreachable = false;
+
     public function __construct(
         private readonly OnlyOfficeJwt $jwt,
         #[Autowire(service: 'cache.app')]
@@ -82,6 +84,19 @@ final class FileGroupEditorSession
             return;
         }
         $this->command($stored['key'], 'drop', '', [(string) $userId]);
+    }
+
+    /** @param list<int> $userIds */
+    public function closeSession(int $fileId, array $userIds): void
+    {
+        $stored = $this->readKey($fileId);
+        if ($stored === null) {
+            return;
+        }
+        if ($userIds !== []) {
+            $this->command($stored['key'], 'drop', '', array_map('strval', array_values(array_unique($userIds))));
+        }
+        $this->cache->deleteItem($this->keyCacheId($fileId));
     }
 
     /** @return array<string, mixed> */
@@ -172,6 +187,9 @@ final class FileGroupEditorSession
      */
     private function command(string $key, string $command, string $userdata, array $users = []): array
     {
+        if ($this->unreachable) {
+            return ['error' => 1, 'unreachable' => true];
+        }
         $commandUrl = 'http://onlyoffice/command?shardkey=' . rawurlencode($key);
         $body = ['c' => $command, 'key' => $key, 'userdata' => $userdata];
         if ($users !== []) {
@@ -195,10 +213,17 @@ final class FileGroupEditorSession
         ]);
         $response = @file_get_contents($commandUrl, false, $context);
         if ($response === false) {
+            $this->unreachable = true;
+
             return ['error' => 1, 'unreachable' => true];
         }
         $decoded = json_decode($response, true);
+        if (!is_array($decoded)) {
+            $this->unreachable = true;
 
-        return is_array($decoded) ? $decoded : ['error' => 1, 'unreachable' => true];
+            return ['error' => 1, 'unreachable' => true];
+        }
+
+        return $decoded;
     }
 }
