@@ -13,6 +13,11 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'file_group')]
 #[ORM\Index(name: 'idx_file_group_owner', columns: ['owner_id'])]
+#[ORM\UniqueConstraint(
+    name: 'uniq_file_group_personal_owner',
+    columns: ['owner_id'],
+    options: ['where' => 'personal'],
+)]
 class FileGroup
 {
     #[ORM\Id]
@@ -49,7 +54,7 @@ class FileGroup
     #[ORM\OneToMany(mappedBy: 'group', targetEntity: FileGroupFile::class, cascade: ['persist', 'remove'], orphanRemoval: true)]
     private Collection $files;
 
-    /** Личный стол «Офис». В списке каталогов не показывается. Один на владельца — частичный индекс в миграции. */
+    /** Личный каталог «Мои файлы». Один на владельца — частичный уникальный индекс uniq_file_group_personal_owner. */
     #[ORM\Column(options: ['default' => false])]
     private bool $personal = false;
 
