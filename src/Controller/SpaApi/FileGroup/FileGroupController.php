@@ -818,9 +818,6 @@ final class FileGroupController extends AbstractController
         if (!$this->access->canUpload($targetGroup, $user)) {
             return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
         }
-        if ($folderIds !== [] && !$this->access->isOwner($targetGroup, $user)) {
-            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
-        }
 
         $targetFolder = null;
         if ($targetFolderId > 0) {
@@ -1007,12 +1004,15 @@ final class FileGroupController extends AbstractController
                     [$srcFolder, $dstFolder] = array_pop($stack);
                     $srcId = (int) $srcFolder->getId();
 
+                    $takenChildFiles = [];
                     foreach ($filesByFolderId[$srcId] ?? [] as $srcFile) {
+                        $childFileName = UniqueFileName::resolveFileName($srcFile->getOriginalName(), $takenChildFiles);
+                        $takenChildFiles[] = $childFileName;
                         $err = $this->copyFileToTarget(
                             $srcFile,
                             $targetGroup,
                             $dstFolder,
-                            $srcFile->getOriginalName(),
+                            $childFileName,
                             $user,
                             $isTargetOwner,
                             $createdStorageFiles,
@@ -1022,8 +1022,11 @@ final class FileGroupController extends AbstractController
                         }
                     }
 
+                    $takenChildFolders = [];
                     foreach ($childrenByParentId[$srcId] ?? [] as $childSrcFolder) {
-                        $childDstFolder = new FileGroupFolder($targetGroup, $childSrcFolder->getName(), $dstFolder);
+                        $childFolderName = UniqueFileName::resolveFolderName($childSrcFolder->getName(), $takenChildFolders);
+                        $takenChildFolders[] = $childFolderName;
+                        $childDstFolder = new FileGroupFolder($targetGroup, $childFolderName, $dstFolder);
                         $this->em->persist($childDstFolder);
                         $stack[] = [$childSrcFolder, $childDstFolder];
                     }
