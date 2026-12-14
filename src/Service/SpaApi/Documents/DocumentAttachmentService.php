@@ -177,10 +177,8 @@ final class DocumentAttachmentService
 
     /**
      * Свободное имя с расширением: «имя (1).ext», «имя (2).ext».
-     * Сравниваем базовые имена без расширения и без учёта регистра: файлы
-     * «договор.docx» и «договор.xlsx» не должны существовать под одним именем.
-     * Если у requested уже есть суффикс «(n)», ищем следующий номер,
-     * а не делаем «(1) (1)».
+     * Конфликтом считается полное совпадение имени и расширения (без учёта регистра),
+     * поэтому «договор.docx» и «договор.pdf» живут рядом без суффикса.
      */
     private function uniqueDisplayName(Document $document, string $requested, ?int $exceptFileId = null): string
     {
@@ -198,7 +196,7 @@ final class DocumentAttachmentService
             }
         }
 
-        return UniqueFileName::resolveFileName($requested, $taken, ignoreExtension: true);
+        return UniqueFileName::resolveFileName($requested, $taken);
     }
 
     /**
