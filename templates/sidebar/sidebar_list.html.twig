@@ -142,15 +142,6 @@
                 <span>Организации</span>
             </a>
         </li>
-
-        {% if is_granted('ROLE_ADMIN') %}
-            <li class="sidebar-item {% if active_tab == 'polygons' %}active{% endif %}">
-                <a href="{{ path('app_polygons') }}" class="sidebar-link">
-                    <i class="bi bi-geo-alt"></i>
-                    <span>Полигоны</span>
-                </a>
-            </li>
-        {% endif %}
     {% endif %}
 
     <!-- ###############################################################
@@ -239,32 +230,6 @@
                     <a href="{{ path('app_analytics_report') }}" class="submenu-link"><i class="bi bi-file-earmark-text"></i> Отчеты</a>
                 </li>
 
-            </ul>
-        </li>
-    {% endif %}
-
-    {# Аналитика ТКО — отдельный модуль, не связан с основной аналитикой #}
-    {% if is_granted('ROLE_TKO') %}
-        <li class="sidebar-group-label">Аналитика ТКО</li>
-
-        <li class="sidebar-item has-sub {% if active_tab in ['analytics_tko', 'analytics_tko_view', 'analytics_tko_view_week', 'analytics_tko_view_month', 'analytics_tko_view_summary'] %}active{% endif %}">
-            <a href="#" class="sidebar-link">
-                <i class="bi bi-trash3"></i>
-                <span>Аналитика ТКО</span>
-            </a>
-
-            <ul class="submenu">
-                <li class="submenu-item {% if active_tab == 'analytics_tko' %}active{% endif %}">
-                    <a href="{{ path('app_analytics_tko') }}" class="submenu-link"><i class="bi bi-pencil-square"></i> Заполнение</a>
-                </li>
-
-                <li class="submenu-item {% if active_tab in ['analytics_tko_view', 'analytics_tko_view_week', 'analytics_tko_view_month'] %}active{% endif %}">
-                    <a href="{{ path('app_analytics_tko_view') }}" class="submenu-link"><i class="bi bi-eye"></i> Просмотр</a>
-                </li>
-
-                <li class="submenu-item {% if active_tab == 'analytics_tko_view_summary' %}active{% endif %}">
-                    <a href="{{ path('app_analytics_tko_view_summary') }}" class="submenu-link"><i class="bi bi-table"></i> Сводка за неделю</a>
-                </li>
             </ul>
         </li>
     {% endif %}
