@@ -126,4 +126,20 @@ final class SpaApiError
     public const FILE_GROUP_EDITOR_FAILED = 'file_group_editor_failed';
     /** Папку тащат внутрь её же подпапки — дерево замкнулось бы в кольцо. */
     public const FILE_GROUP_FOLDER_LOOP = 'file_group_folder_loop';
+
+    // Отчёты аналитики
+    public const ANALYTICS_REPORT_NOT_FOUND = 'analytics_report_not_found';
+    public const ANALYTICS_REPORT_ORGANIZATION_REQUIRED = 'analytics_report_organization_required';
+    public const ANALYTICS_REPORT_BOARD_NOT_AVAILABLE = 'analytics_report_board_not_available';
+    public const ANALYTICS_REPORT_EMPTY_PAYLOAD = 'analytics_report_empty_payload';
+    public const ANALYTICS_REPORT_INVALID_NUMBER = 'analytics_report_invalid_number';
+    public const ANALYTICS_REPORT_EDIT_FORBIDDEN = 'analytics_report_edit_forbidden';
+    public const ANALYTICS_REPORT_CONFIRM_FORBIDDEN = 'analytics_report_confirm_forbidden';
+    public const ANALYTICS_REPORT_DELETE_FORBIDDEN = 'analytics_report_delete_forbidden';
+    public const ANALYTICS_REPORT_PERIOD_CHANGE_FORBIDDEN = 'analytics_report_period_change_forbidden';
+    public const ANALYTICS_REPORT_PERIOD_REQUIRED = 'analytics_report_period_required';
+    public const ANALYTICS_REPORT_PERIOD_SAME = 'analytics_report_period_same';
+    public const ANALYTICS_REPORT_PERIOD_NOT_FOUND = 'analytics_report_period_not_found';
+    public const ANALYTICS_REPORT_PERIOD_TYPE_MISMATCH = 'analytics_report_period_type_mismatch';
+    public const ANALYTICS_REPORT_PERIOD_DUPLICATE = 'analytics_report_period_duplicate';
 }
