@@ -9,6 +9,7 @@ namespace App\Service\FileGroup;
  */
 final class ExcalidrawFileCodec
 {
+    public const MAX_BYTES = 10 * 1024 * 1024;
     public const MAX_ELEMENTS = 20000;
 
     /** Только сериализуемые настройки холста, без collaborators и эфемерного состояния. */
@@ -26,7 +27,7 @@ final class ExcalidrawFileCodec
         return self::BLANK_JSON;
     }
 
-    public static function validateUpload(string $raw, int $maxBytes = FileGroupStorage::MAX_BYTES): bool
+    public static function validateUpload(string $raw, int $maxBytes = self::MAX_BYTES): bool
     {
         if (strlen($raw) > $maxBytes) {
             return false;
@@ -99,7 +100,7 @@ final class ExcalidrawFileCodec
      *
      * @return array{ok: true, json: string}|array{ok: false, reason: 'invalid'|'too_large'}
      */
-    public static function encode(array $payload, int $maxBytes = FileGroupStorage::MAX_BYTES): array
+    public static function encode(array $payload, int $maxBytes = self::MAX_BYTES): array
     {
         $elements = $payload['elements'] ?? null;
         $files = $payload['files'] ?? [];

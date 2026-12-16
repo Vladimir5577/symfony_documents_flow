@@ -543,6 +543,9 @@ final class FileGroupController extends AbstractController
             return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
         }
         $upload = $request->files->get('file');
+        if ($upload instanceof UploadedFile && in_array($upload->getError(), [\UPLOAD_ERR_INI_SIZE, \UPLOAD_ERR_FORM_SIZE], true)) {
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TOO_LARGE], Response::HTTP_BAD_REQUEST);
+        }
         if (!$upload instanceof UploadedFile || !$upload->isValid()) {
             return $this->json(['error' => SpaApiError::FILE_NOT_PROVIDED], Response::HTTP_BAD_REQUEST);
         }
@@ -550,8 +553,11 @@ final class FileGroupController extends AbstractController
         if ($name === null) {
             return $this->json(['error' => SpaApiError::FILE_NOT_PROVIDED], Response::HTTP_BAD_REQUEST);
         }
+        $maxBytes = FileGroupStorage::isExcalidraw($name)
+            ? ExcalidrawFileCodec::MAX_BYTES
+            : FileGroupStorage::MAX_BYTES;
         $size = $upload->getSize();
-        if ($size === false || $size > FileGroupStorage::MAX_BYTES) {
+        if ($size === false || $size > $maxBytes) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TOO_LARGE], Response::HTTP_BAD_REQUEST);
         }
         if (FileGroupStorage::isExcalidraw($name)) {
@@ -1758,18 +1764,17 @@ final class FileGroupController extends AbstractController
         bool $isTargetOwner,
         array &$createdStorageFiles,
     ): ?JsonResponse {
-        $bytes = $this->storage->readBytes($sourceFile);
-        if ($bytes === null) {
-            $this->storage->deleteFiles($createdStorageFiles);
-
-            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_NOT_FOUND], Response::HTTP_NOT_FOUND);
-        }
         try {
-            $copy = $this->storage->storeBytes($targetGroup, $bytes, $name, $destFolder);
+            $copy = $this->storage->copy($sourceFile, $targetGroup, $name, $destFolder);
         } catch (\RuntimeException) {
             $this->storage->deleteFiles($createdStorageFiles);
 
             return $this->json(['error' => SpaApiError::FILE_GROUP_EDITOR_FAILED], Response::HTTP_BAD_GATEWAY);
+        }
+        if ($copy === null) {
+            $this->storage->deleteFiles($createdStorageFiles);
+
+            return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }
         $createdStorageFiles[] = $copy;
         if (!$isTargetOwner) {

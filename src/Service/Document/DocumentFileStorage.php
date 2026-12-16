@@ -110,6 +110,48 @@ final class DocumentFileStorage
         ]);
     }
 
+    /** Потоково скачивает файл по URL (OnlyOffice callback) во временный файл и кладёт в MinIO без загрузки в RAM. */
+    public function putFromUrl(string $key, string $url, ?string $contentType, int $maxBytes): ?int
+    {
+        $tmp = @tempnam(sys_get_temp_dir(), 'doc_oo_');
+        if ($tmp === false) {
+            return null;
+        }
+
+        $in = @fopen($url, 'rb');
+        $out = $in !== false ? @fopen($tmp, 'wb') : false;
+        try {
+            if ($in === false || $out === false) {
+                return null;
+            }
+            $written = stream_copy_to_stream($in, $out, $maxBytes + 1);
+            fclose($in);
+            $in = false;
+            fclose($out);
+            $out = false;
+
+            if ($written === false || $written === 0 || $written > $maxBytes) {
+                return null;
+            }
+
+            try {
+                $this->putFile($key, $tmp, $contentType);
+            } catch (\Throwable) {
+                return null;
+            }
+
+            return $written;
+        } finally {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            @unlink($tmp);
+        }
+    }
+
     /** Скачивает объект в локальный файл. false — объекта нет. */
     public function saveTo(?string $key, string $path): bool
     {

@@ -83,7 +83,7 @@ final class FileGroupExcalidrawController extends AbstractController
         }
 
         $raw = $request->getContent();
-        if (strlen($raw) > FileGroupStorage::MAX_BYTES) {
+        if (strlen($raw) > ExcalidrawFileCodec::MAX_BYTES) {
             return $this->json(['error' => SpaApiError::FILE_GROUP_FILE_TOO_LARGE], Response::HTTP_BAD_REQUEST);
         }
 

@@ -177,8 +177,7 @@ final class FileGroupEditorController extends AbstractController
         if ($url === null) {
             return $this->json(['error' => 1]);
         }
-        $downloaded = @file_get_contents($url);
-        if ($downloaded === false || $downloaded === '' || !$this->writeFile($file, $downloaded)) {
+        if (!$this->downloadAndWriteFile($file, $url)) {
             return $this->json(['error' => 1]);
         }
         $this->sessions->markSaved($fileId, $key);
@@ -187,20 +186,47 @@ final class FileGroupEditorController extends AbstractController
         return $this->json(['error' => 0]);
     }
 
-    private function writeFile(FileGroupFile $file, string $bytes): bool
+    private function downloadAndWriteFile(FileGroupFile $file, string $url): bool
     {
-        if (strlen($bytes) > FileGroupStorage::MAX_BYTES) {
+        $tmp = @tempnam(sys_get_temp_dir(), 'fg_oo_');
+        if ($tmp === false) {
             return false;
         }
-        try {
-            $this->storage->replace($file, $bytes);
-        } catch (\Throwable) {
-            return false;
-        }
-        $file->setSize(strlen($bytes));
-        $this->em->flush();
 
-        return true;
+        $in = @fopen($url, 'rb');
+        $out = $in !== false ? @fopen($tmp, 'wb') : false;
+        try {
+            if ($in === false || $out === false) {
+                return false;
+            }
+            $written = stream_copy_to_stream($in, $out, FileGroupStorage::MAX_BYTES + 1);
+            fclose($in);
+            $in = false;
+            fclose($out);
+            $out = false;
+
+            if ($written === false || $written === 0 || $written > FileGroupStorage::MAX_BYTES) {
+                return false;
+            }
+
+            try {
+                $this->storage->replaceFromFile($file, $tmp);
+            } catch (\Throwable) {
+                return false;
+            }
+            $file->setSize($written);
+            $this->em->flush();
+
+            return true;
+        } finally {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            @unlink($tmp);
+        }
     }
 
     /**

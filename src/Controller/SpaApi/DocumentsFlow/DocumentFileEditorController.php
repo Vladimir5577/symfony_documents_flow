@@ -64,7 +64,7 @@ final class DocumentFileEditorController extends AbstractController
     private const INTERNAL_APP = 'http://nginx_web';
 
     /** Тот же потолок, что у загрузки вложения. */
-    private const MAX_FILE_SIZE = 10 * 1024 * 1024;
+    private const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
     /** @var array<string, string> */
     private const OFFICE_MIME = [
@@ -362,10 +362,12 @@ final class DocumentFileEditorController extends AbstractController
         if ($url === null) {
             return $this->json(['error' => 1]);
         }
-        $downloaded = @file_get_contents($url);
-        if ($downloaded === false || $downloaded === '' || !$this->writeFile($file, $downloaded)) {
+        $storageKey = DocumentFileStorage::attachmentKey($file);
+        $written = $storageKey !== null ? $this->storage->putFromUrl($storageKey, $url, $file->getContentType(), self::MAX_FILE_SIZE) : null;
+        if ($written === null) {
             return $this->json(['error' => 1]);
         }
+        $file->setSizeBytes($written);
         $document->setUpdatedAt(new \DateTimeImmutable());
         $this->em->flush();
         $this->notifyEdited($document, (string) ($data['userdata'] ?? ''), $this->attachments->displayName($file));
@@ -381,23 +383,6 @@ final class DocumentFileEditorController extends AbstractController
             return;
         }
         $this->cache->deleteItem($this->keyCacheId($fileId));
-    }
-
-    private function writeFile(File $file, string $bytes): bool
-    {
-        if (strlen($bytes) > self::MAX_FILE_SIZE) {
-            return false;
-        }
-        $key = DocumentFileStorage::attachmentKey($file);
-        if ($key === null) {
-            return false;
-        }
-        if (!$this->storage->put($key, $bytes, $file->getContentType())) {
-            return false;
-        }
-        $file->setSizeBytes(strlen($bytes));
-
-        return true;
     }
 
     /**

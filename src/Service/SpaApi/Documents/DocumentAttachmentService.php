@@ -19,7 +19,7 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 final class DocumentAttachmentService
 {
-    private const MAX_FILE_SIZE = 10 * 1024 * 1024;
+    private const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
     public function __construct(
         private readonly FileRepository $fileRepository,
