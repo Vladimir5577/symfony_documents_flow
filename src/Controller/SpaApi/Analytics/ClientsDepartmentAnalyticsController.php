@@ -28,8 +28,6 @@ final class ClientsDepartmentAnalyticsController extends AbstractController
         Request $request,
         ClientsDepartmentReportTreeService $clientsDepartmentReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -46,22 +44,20 @@ final class ClientsDepartmentAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $clientsDepartmentReportTreeService->buildWeeks($orgId, $from, $to, $limit, $offset),
+            $clientsDepartmentReportTreeService->buildWeeks($from, $to, $limit, $offset),
         );
     }
 
     /**
      * Плоский список подтверждённых отчётов «Абонентский отдел» без метрик.
      * Формат:
-     *   { items: [{ id, boardId, boardVersionId, organization: {id, name}, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
+     *   { items: [{ id, boardId, boardVersionId, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
      */
     #[Route('/spa/api/analytics/clients-department/reports/list', name: 'spa_api_analytics_clients_department_reports_list', methods: ['GET'])]
     public function reportsList(
         Request $request,
         ClientsDepartmentReportTreeService $clientsDepartmentReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -78,7 +74,7 @@ final class ClientsDepartmentAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $clientsDepartmentReportTreeService->getAllReports($orgId, $from, $to, $page, $perPage),
+            $clientsDepartmentReportTreeService->getAllReports($from, $to, $page, $perPage),
         );
     }
 

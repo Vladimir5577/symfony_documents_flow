@@ -28,8 +28,6 @@ final class FinancialAnalyticsController extends AbstractController
         Request $request,
         FinanceReportTreeService $financeReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -46,22 +44,20 @@ final class FinancialAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $financeReportTreeService->buildWeeks($orgId, $from, $to, $limit, $offset),
+            $financeReportTreeService->buildWeeks($from, $to, $limit, $offset),
         );
     }
 
     /**
      * Плоский список подтверждённых финансовых отчётов без метрик.
      * Формат:
-     *   { items: [{ id, boardId, boardVersionId, organization: {id, name}, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
+     *   { items: [{ id, boardId, boardVersionId, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
      */
     #[Route('/spa/api/analytics/finance/reports/list', name: 'spa_api_analytics_finance_reports_list', methods: ['GET'])]
     public function reportsList(
         Request $request,
         FinanceReportTreeService $financeReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -78,7 +74,7 @@ final class FinancialAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $financeReportTreeService->getAllReports($orgId, $from, $to, $page, $perPage),
+            $financeReportTreeService->getAllReports($from, $to, $page, $perPage),
         );
     }
 

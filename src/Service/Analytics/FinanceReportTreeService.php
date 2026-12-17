@@ -6,7 +6,6 @@ namespace App\Service\Analytics;
 
 use App\Repository\Analytics\AnalyticsReportRepository;
 use App\Repository\Analytics\AnalyticsReportValueRepository;
-use App\Repository\Organization\OrganizationRepository;
 
 /**
  * Формирует данные финансовых отчётов в виде:
@@ -22,7 +21,6 @@ final class FinanceReportTreeService
     public function __construct(
         private readonly AnalyticsReportValueRepository $reportValueRepo,
         private readonly AnalyticsReportRepository $reportRepo,
-        private readonly OrganizationRepository $organizationRepo,
     ) {
     }
 
@@ -38,20 +36,13 @@ final class FinanceReportTreeService
      * }
      */
     public function getAllReports(
-        int $organizationId,
         ?string $from,
         ?string $to,
         int $page,
         int $perPage,
     ): array {
-        $orgIds = $this->resolveOrganizationIds($organizationId);
-        if ($orgIds === []) {
-            return ['items' => [], 'page' => $page, 'perPage' => $perPage, 'total' => 0];
-        }
-
         $result = $this->reportRepo->findConfirmedListByCategory(
             self::CATEGORY,
-            $orgIds,
             $from,
             $to,
             $page,
@@ -73,26 +64,18 @@ final class FinanceReportTreeService
      * }
      */
     public function buildWeeks(
-        int $organizationId,
         ?string $from = null,
         ?string $to = null,
         ?int $limit = null,
         int $offset = 0,
     ): array {
-        $orgIds = $this->resolveOrganizationIds($organizationId);
-        if ($orgIds === []) {
-            return ['availableWeeks' => [], 'weeks' => []];
-        }
-
         $availableWeeks = $this->reportRepo->findAvailableWeeksByCategory(
             self::CATEGORY,
-            $orgIds,
             $from,
             $to,
         );
 
         $rows = $this->reportValueRepo->findReportsWithMetricTree(
-            $orgIds,
             self::CATEGORY,
             $from,
             $to,
@@ -173,26 +156,5 @@ final class FinanceReportTreeService
         };
 
         return $build(0);
-    }
-
-    /**
-     * @return int[]
-     */
-    private function resolveOrganizationIds(int $organizationId): array
-    {
-        if ($organizationId > 0) {
-            return $this->organizationRepo->findOrganizationWithChildrenIds($organizationId);
-        }
-
-        $parents = $this->organizationRepo->findAllParentOrganizations();
-        $ids = [];
-        foreach ($parents as $parent) {
-            $ids = array_merge(
-                $ids,
-                $this->organizationRepo->findOrganizationWithChildrenIds($parent->getId()),
-            );
-        }
-
-        return array_values(array_unique($ids));
     }
 }

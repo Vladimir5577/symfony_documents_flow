@@ -3,7 +3,6 @@
 namespace App\Repository\Analytics;
 
 use App\Entity\Analytics\AnalyticsMetric;
-use App\Enum\Analytics\AnalyticsCategory;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -15,37 +14,6 @@ class AnalyticsMetricRepository extends ServiceEntityRepository
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, AnalyticsMetric::class);
-    }
-
-    /**
-     * @return AnalyticsMetric[]
-     */
-    public function findFiltered(
-        ?string            $search,
-        ?AnalyticsCategory $category,
-        ?string            $type,
-        ?bool              $isActive,
-    ): array {
-        $qb = $this->createQueryBuilder('m');
-
-        if ($search !== null && $search !== '') {
-            $qb->andWhere('m.name LIKE :search OR m.businessKey LIKE :search')
-                ->setParameter('search', '%' . $search . '%');
-        }
-
-        if ($category !== null) {
-            $qb->andWhere('m.category = :category')->setParameter('category', $category);
-        }
-
-        if ($type !== null && $type !== '') {
-            $qb->andWhere('m.type = :type')->setParameter('type', $type);
-        }
-
-        if ($isActive !== null) {
-            $qb->andWhere('m.isActive = :isActive')->setParameter('isActive', $isActive);
-        }
-
-        return $qb->orderBy('m.id', 'ASC')->getQuery()->getResult();
     }
 
     /**

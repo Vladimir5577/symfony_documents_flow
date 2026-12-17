@@ -28,8 +28,6 @@ final class MechanicsAnalyticsController extends AbstractController
         Request $request,
         MechanicsReportTreeService $mechanicsReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -46,22 +44,20 @@ final class MechanicsAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $mechanicsReportTreeService->buildWeeks($orgId, $from, $to, $limit, $offset),
+            $mechanicsReportTreeService->buildWeeks($from, $to, $limit, $offset),
         );
     }
 
     /**
      * Плоский список подтверждённых отчётов «Механики» без метрик.
      * Формат:
-     *   { items: [{ id, boardId, boardVersionId, organization: {id, name}, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
+     *   { items: [{ id, boardId, boardVersionId, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
      */
     #[Route('/spa/api/analytics/mechanics/reports/list', name: 'spa_api_analytics_mechanics_reports_list', methods: ['GET'])]
     public function reportsList(
         Request $request,
         MechanicsReportTreeService $mechanicsReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -78,7 +74,7 @@ final class MechanicsAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $mechanicsReportTreeService->getAllReports($orgId, $from, $to, $page, $perPage),
+            $mechanicsReportTreeService->getAllReports($from, $to, $page, $perPage),
         );
     }
 

@@ -129,7 +129,6 @@ final class SpaApiError
 
     // Отчёты аналитики
     public const ANALYTICS_REPORT_NOT_FOUND = 'analytics_report_not_found';
-    public const ANALYTICS_REPORT_ORGANIZATION_REQUIRED = 'analytics_report_organization_required';
     public const ANALYTICS_REPORT_BOARD_NOT_AVAILABLE = 'analytics_report_board_not_available';
     public const ANALYTICS_REPORT_EMPTY_PAYLOAD = 'analytics_report_empty_payload';
     public const ANALYTICS_REPORT_INVALID_NUMBER = 'analytics_report_invalid_number';
@@ -142,4 +141,30 @@ final class SpaApiError
     public const ANALYTICS_REPORT_PERIOD_NOT_FOUND = 'analytics_report_period_not_found';
     public const ANALYTICS_REPORT_PERIOD_TYPE_MISMATCH = 'analytics_report_period_type_mismatch';
     public const ANALYTICS_REPORT_PERIOD_DUPLICATE = 'analytics_report_period_duplicate';
+
+    // Настройки аналитики (админка)
+    public const ANALYTICS_METRIC_NOT_FOUND = 'analytics_metric_not_found';
+    public const ANALYTICS_METRIC_BUSINESS_KEY_REQUIRED = 'analytics_metric_business_key_required';
+    public const ANALYTICS_METRIC_NAME_REQUIRED = 'analytics_metric_name_required';
+    public const ANALYTICS_METRIC_TYPE_INVALID = 'analytics_metric_type_invalid';
+    public const ANALYTICS_METRIC_UNIT_REQUIRED = 'analytics_metric_unit_required';
+    public const ANALYTICS_METRIC_AGGREGATION_INVALID = 'analytics_metric_aggregation_invalid';
+    public const ANALYTICS_METRIC_INPUT_TYPE_INVALID = 'analytics_metric_input_type_invalid';
+    public const ANALYTICS_METRIC_CATEGORY_INVALID = 'analytics_metric_category_invalid';
+    public const ANALYTICS_METRIC_BUSINESS_KEY_TAKEN = 'analytics_metric_business_key_taken';
+    public const ANALYTICS_METRIC_IN_USE = 'analytics_metric_in_use';
+
+    public const ANALYTICS_BOARD_NOT_FOUND = 'analytics_board_not_found';
+    public const ANALYTICS_BOARD_NAME_REQUIRED = 'analytics_board_name_required';
+    public const ANALYTICS_BOARD_NAME_TAKEN = 'analytics_board_name_taken';
+    public const ANALYTICS_BOARD_CATEGORY_INVALID = 'analytics_board_category_invalid';
+    public const ANALYTICS_BOARD_CATEGORY_LOCKED = 'analytics_board_category_locked';
+    public const ANALYTICS_BOARD_PERIOD_TYPE_INVALID = 'analytics_board_period_type_invalid';
+    public const ANALYTICS_BOARD_PERIOD_TYPE_LOCKED = 'analytics_board_period_type_locked';
+    public const ANALYTICS_BOARD_ROLE_NOT_FOUND = 'analytics_board_role_not_found';
+    public const ANALYTICS_BOARD_IN_USE = 'analytics_board_in_use';
+    public const ANALYTICS_BOARD_VERSION_NOT_FOUND = 'analytics_board_version_not_found';
+    public const ANALYTICS_BOARD_VERSION_ACTIVE_DELETE_FORBIDDEN = 'analytics_board_version_active_delete_forbidden';
+    public const ANALYTICS_BOARD_VERSION_HAS_REPORTS = 'analytics_board_version_has_reports';
+    public const ANALYTICS_BOARD_VERSION_METRICS_INVALID = 'analytics_board_version_metrics_invalid';
 }

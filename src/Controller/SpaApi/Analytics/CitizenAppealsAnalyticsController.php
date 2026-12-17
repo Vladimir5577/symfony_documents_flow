@@ -28,8 +28,6 @@ final class CitizenAppealsAnalyticsController extends AbstractController
         Request $request,
         CitizenAppealsReportTreeService $citizenAppealsReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -46,22 +44,20 @@ final class CitizenAppealsAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $citizenAppealsReportTreeService->buildWeeks($orgId, $from, $to, $limit, $offset),
+            $citizenAppealsReportTreeService->buildWeeks($from, $to, $limit, $offset),
         );
     }
 
     /**
      * Плоский список подтверждённых отчётов «Обращение граждан» без метрик.
      * Формат:
-     *   { items: [{ id, boardId, boardVersionId, organization: {id, name}, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
+     *   { items: [{ id, boardId, boardVersionId, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
      */
     #[Route('/spa/api/analytics/citizen-appeals/reports/list', name: 'spa_api_analytics_citizen_appeals_reports_list', methods: ['GET'])]
     public function reportsList(
         Request $request,
         CitizenAppealsReportTreeService $citizenAppealsReportTreeService,
     ): JsonResponse {
-        $orgId = $request->query->getInt('org_id', 0);
-
         $from = $this->validateDateParam($request->query->get('from'));
         $to   = $this->validateDateParam($request->query->get('to'));
 
@@ -78,7 +74,7 @@ final class CitizenAppealsAnalyticsController extends AbstractController
         }
 
         return $this->json(
-            $citizenAppealsReportTreeService->getAllReports($orgId, $from, $to, $page, $perPage),
+            $citizenAppealsReportTreeService->getAllReports($from, $to, $page, $perPage),
         );
     }
 

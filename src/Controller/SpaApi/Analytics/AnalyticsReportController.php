@@ -8,17 +8,14 @@ use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Analytics\AnalyticsBoard;
 use App\Entity\Analytics\AnalyticsBoardVersion;
 use App\Entity\Analytics\AnalyticsBoardVersionMetric;
-use App\Entity\Analytics\AnalyticsOrganizationBoard;
 use App\Entity\Analytics\AnalyticsPeriod;
 use App\Entity\Analytics\AnalyticsReport;
-use App\Entity\Organization\AbstractOrganization;
 use App\Entity\User\User;
 use App\Enum\Analytics\AnalyticsReportStatus;
 use App\Repository\Analytics\AnalyticsReportRepository;
 use App\Service\Analytics\ApproveReportService;
 use App\Service\Analytics\CreateReportService;
 use App\Service\Analytics\FillReportValueService;
-use App\Service\Analytics\RecalculateAggregatesService;
 use App\Service\Analytics\VersionMetricTreeBuilder;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
@@ -52,7 +49,6 @@ final class AnalyticsReportController extends AbstractController
         private readonly CreateReportService $reportService,
         private readonly FillReportValueService $fillService,
         private readonly ApproveReportService $approveService,
-        private readonly RecalculateAggregatesService $recalculateService,
         private readonly VersionMetricTreeBuilder $metricTreeBuilder,
     ) {
     }
@@ -65,21 +61,16 @@ final class AnalyticsReportController extends AbstractController
         $pageSize = max(1, min(self::MAX_PAGE_SIZE, $request->query->getInt('page_size', self::DEFAULT_PAGE_SIZE)));
 
         $isAdmin = $this->hasAnalyticsFullAccess();
-        if (!$user->getOrganization() && !$isAdmin) {
-            return $this->emptyListResponse(false, $pageSize);
-        }
-
         $roleIds = $isAdmin ? null : $this->resolveUserRoleIds($user);
         if ($roleIds === []) {
-            return $this->emptyListResponse(true, $pageSize);
+            return $this->emptyListResponse($pageSize);
         }
 
         $boardId = $request->query->getInt('board_id', 0);
-        $organizationId = $request->query->getInt('organization_id', 0);
         $status = AnalyticsReportStatus::tryFrom(trim((string) $request->query->get('status', '')));
 
         $countQb = $this->createScopedListQueryBuilder($roleIds);
-        $this->applyListFilters($countQb, $boardId, $organizationId, $status);
+        $this->applyListFilters($countQb, $boardId, $status);
         $totalItems = (int) $countQb->select('COUNT(r.id)')->getQuery()->getSingleScalarResult();
 
         $totalPages = max(1, (int) ceil($totalItems / $pageSize));
@@ -88,7 +79,7 @@ final class AnalyticsReportController extends AbstractController
         $items = [];
         if ($totalItems > 0) {
             $listQb = $this->createScopedListQueryBuilder($roleIds)
-                ->addSelect('cb', 'ab', 'b', 'bv', 'p', 'o')
+                ->addSelect('cb', 'ab', 'b', 'bv', 'p')
                 ->join('r.createdBy', 'cb')
                 ->leftJoin('r.approvedBy', 'ab')
                 ->join('r.boardVersion', 'bv')
@@ -98,7 +89,7 @@ final class AnalyticsReportController extends AbstractController
                 ->setFirstResult(($page - 1) * $pageSize)
                 ->setMaxResults($pageSize);
 
-            $this->applyListFilters($listQb, $boardId, $organizationId, $status);
+            $this->applyListFilters($listQb, $boardId, $status);
 
             /** @var AnalyticsReport[] $reports */
             $reports = $listQb->getQuery()->getResult();
@@ -109,7 +100,6 @@ final class AnalyticsReportController extends AbstractController
         }
 
         return $this->json([
-            'hasOrganization' => true,
             'items' => $items,
             'pagination' => [
                 'current_page' => $page,
@@ -125,26 +115,18 @@ final class AnalyticsReportController extends AbstractController
     public function availableBoards(#[CurrentUser] ?User $user): JsonResponse
     {
         $user = $this->requireUser($user);
-        if (!$this->hasAnalyticsFullAccess() && !$user->getOrganization()) {
-            return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_ORGANIZATION_REQUIRED], Response::HTTP_FORBIDDEN);
-        }
 
         $items = [];
-        foreach ($this->getAvailableBoardsForUser($user) as $orgBoard) {
-            $board = $orgBoard->getBoard();
-            $org = $orgBoard->getOrganization();
-            $activeVersion = $board?->getActiveVersion();
-            if (!$board || !$org || !$activeVersion) {
+        foreach ($this->getAvailableBoardsForUser($user) as $board) {
+            $activeVersion = $board->getActiveVersion();
+            if (!$activeVersion) {
                 continue;
             }
 
             $items[] = [
-                'id' => $orgBoard->getId(),
+                'id' => $board->getId(),
                 'boardId' => $board->getId(),
                 'boardName' => $board->getName(),
-                'organizationId' => $org->getId(),
-                'organizationName' => $org->getName(),
-                'isRequired' => $orgBoard->isRequired(),
                 'versionNumber' => $activeVersion->getVersionNumber(),
                 'periodType' => $board->getPeriodType()->value,
                 'periodTypeLabel' => $board->getPeriodType()->label(),
@@ -162,7 +144,7 @@ final class AnalyticsReportController extends AbstractController
             return $resolved;
         }
 
-        ['board' => $board, 'org' => $ownerOrganization, 'version' => $activeVersion] = $resolved;
+        ['board' => $board, 'version' => $activeVersion] = $resolved;
         $currentPeriod = $this->reportService->findCurrentPeriodForBoard($board);
 
         return $this->json([
@@ -170,10 +152,6 @@ final class AnalyticsReportController extends AbstractController
             'boardVersion' => [
                 'id' => $activeVersion->getId(),
                 'versionNumber' => $activeVersion->getVersionNumber(),
-            ],
-            'ownerOrganization' => [
-                'id' => $ownerOrganization->getId(),
-                'name' => $ownerOrganization->getName(),
             ],
             'currentPeriod' => $currentPeriod ? $this->formatPeriod($currentPeriod) : null,
             'currentPeriodLabel' => $this->reportService->getCurrentPeriodDisplayLabel($board),
@@ -196,7 +174,7 @@ final class AnalyticsReportController extends AbstractController
             return $resolved;
         }
 
-        ['org' => $ownerOrganization, 'version' => $activeVersion] = $resolved;
+        ['version' => $activeVersion] = $resolved;
 
         try {
             $values = $this->normalizeMetricValues($activeVersion, is_array($payload['values'] ?? null) ? $payload['values'] : [], false);
@@ -212,7 +190,7 @@ final class AnalyticsReportController extends AbstractController
         }
 
         try {
-            $report = $this->reportService->createReportForBoard($ownerOrganization, $boardId, $user);
+            $report = $this->reportService->createReportForBoard($boardId, $user);
             $this->fillService->fillValues($report, $values, $user, notes: $notes);
         } catch (\RuntimeException $e) {
             return $this->json(['error' => $e->getMessage()], Response::HTTP_CONFLICT);
@@ -293,19 +271,12 @@ final class AnalyticsReportController extends AbstractController
             }
 
             $this->fillService->fillValues($report, $values, $user, $isAdmin, $notes);
-
-            $recalculated = false;
-            if ($isAdmin && $wasConfirmed && $report->getPeriod() && $report->getOrganization()) {
-                $this->recalculateService->recalculateForScope($report->getPeriod(), $report->getOrganization());
-                $recalculated = true;
-            }
         } catch (\RuntimeException $e) {
             return $this->json(['error' => $e->getMessage()], Response::HTTP_BAD_REQUEST);
         }
 
         return $this->json([
             'report' => $this->formatReportListItem($report, $user),
-            'recalculated' => $recalculated,
         ]);
     }
 
@@ -346,7 +317,6 @@ final class AnalyticsReportController extends AbstractController
         }
 
         $duplicate = $this->reportRepository->findOneBy([
-            'organization' => $report->getOrganization(),
             'board' => $report->getBoard(),
             'period' => $newPeriod,
         ]);
@@ -357,19 +327,9 @@ final class AnalyticsReportController extends AbstractController
         $report->setPeriod($newPeriod);
         $this->em->flush();
 
-        $recalculated = false;
-        if ($report->getStatus() === AnalyticsReportStatus::Confirmed && $report->getOrganization()) {
-            if ($oldPeriod) {
-                $this->recalculateService->recalculateForScope($oldPeriod, $report->getOrganization());
-            }
-            $this->recalculateService->recalculateForScope($newPeriod, $report->getOrganization());
-            $recalculated = true;
-        }
-
         return $this->json([
             'period' => $this->formatPeriod($newPeriod),
             'availablePeriods' => $this->buildAvailablePeriodsForReport($report),
-            'recalculated' => $recalculated,
         ]);
     }
 
@@ -406,20 +366,10 @@ final class AnalyticsReportController extends AbstractController
             return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_DELETE_FORBIDDEN], Response::HTTP_FORBIDDEN);
         }
 
-        $wasConfirmed = $report->getStatus() === AnalyticsReportStatus::Confirmed;
-        $reportPeriod = $report->getPeriod();
-        $reportOrganization = $report->getOrganization();
-
         $this->em->remove($report);
         $this->em->flush();
 
-        $recalculated = false;
-        if ($wasConfirmed && $reportPeriod && $reportOrganization) {
-            $this->recalculateService->recalculateForScope($reportPeriod, $reportOrganization);
-            $recalculated = true;
-        }
-
-        return $this->json(['deleted' => true, 'recalculated' => $recalculated]);
+        return $this->json(['deleted' => true]);
     }
 
     #[Route('/{id}/export-excel', name: 'spa_api_analytics_reports_export_excel', requirements: ['id' => '\d+'], methods: ['GET'])]
@@ -528,31 +478,24 @@ final class AnalyticsReportController extends AbstractController
     }
 
     /**
-     * @return array{board: AnalyticsBoard, org: AbstractOrganization, version: AnalyticsBoardVersion}|JsonResponse
+     * @return array{board: AnalyticsBoard, version: AnalyticsBoardVersion}|JsonResponse
      */
     private function resolveBoardForCreate(int $boardId, User $user): array|JsonResponse
     {
-        if (!$this->hasAnalyticsFullAccess() && !$user->getOrganization()) {
-            return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_ORGANIZATION_REQUIRED], Response::HTTP_FORBIDDEN);
-        }
-
         $availableBoardMap = $this->getAvailableBoardMapForUser($user);
-        $orgBoard = $boardId > 0 ? ($availableBoardMap[$boardId] ?? null) : null;
-        $board = $orgBoard?->getBoard();
-        $org = $orgBoard?->getOrganization();
+        $board = $boardId > 0 ? ($availableBoardMap[$boardId] ?? null) : null;
         $version = $board?->getActiveVersion();
 
-        if (!$board || !$org || !$version) {
+        if (!$board || !$version) {
             return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_BOARD_NOT_AVAILABLE], Response::HTTP_NOT_FOUND);
         }
 
-        return ['board' => $board, 'org' => $org, 'version' => $version];
+        return ['board' => $board, 'version' => $version];
     }
 
-    private function emptyListResponse(bool $hasOrganization, int $pageSize): JsonResponse
+    private function emptyListResponse(int $pageSize): JsonResponse
     {
         return $this->json([
-            'hasOrganization' => $hasOrganization,
             'items' => [],
             'pagination' => [
                 'current_page' => 1,
@@ -562,7 +505,6 @@ final class AnalyticsReportController extends AbstractController
             ],
             'filters' => [
                 'boards' => [],
-                'organizations' => [],
             ],
         ]);
     }
@@ -584,23 +526,6 @@ final class AnalyticsReportController extends AbstractController
         }
 
         return array_values(array_unique($ids));
-    }
-
-    /** @return int[] */
-    private function getOrganizationHierarchyIds(AbstractOrganization $organization): array
-    {
-        $ids = [];
-        $current = $organization;
-        while ($current !== null && count($ids) < 20) {
-            $id = $current->getId();
-            if ($id === null || in_array($id, $ids, true)) {
-                break;
-            }
-            $ids[] = $id;
-            $current = $current->getParent();
-        }
-
-        return $ids;
     }
 
     private function canViewReport(User $user, AnalyticsReport $report): bool
@@ -632,25 +557,14 @@ final class AnalyticsReportController extends AbstractController
 
     private function canDeleteReport(User $user, AnalyticsReport $report): bool
     {
-        if ($this->hasAnalyticsFullAccess()) {
-            return true;
-        }
-
-        $userOrg = $user->getOrganization();
-        $reportOrgId = $report->getOrganization()?->getId();
-
-        return $this->canEditReport($user, $report)
-            && $userOrg !== null
-            && $reportOrgId !== null
-            && in_array($reportOrgId, $this->getOrganizationHierarchyIds($userOrg), true);
+        return $this->canEditReport($user, $report);
     }
 
     /** @param int[]|null $roleIds */
     private function createScopedListQueryBuilder(?array $roleIds): QueryBuilder
     {
         $qb = $this->reportRepository->createQueryBuilder('r')
-            ->join('r.board', 'b')
-            ->join('r.organization', 'o');
+            ->join('r.board', 'b');
 
         if ($roleIds !== null) {
             $qb->join('b.belongsToRole', 'boardRole')
@@ -661,13 +575,10 @@ final class AnalyticsReportController extends AbstractController
         return $qb;
     }
 
-    private function applyListFilters(QueryBuilder $qb, int $boardId, int $organizationId, ?AnalyticsReportStatus $status): void
+    private function applyListFilters(QueryBuilder $qb, int $boardId, ?AnalyticsReportStatus $status): void
     {
         if ($boardId > 0) {
             $qb->andWhere('b.id = :boardId')->setParameter('boardId', $boardId);
-        }
-        if ($organizationId > 0) {
-            $qb->andWhere('o.id = :organizationId')->setParameter('organizationId', $organizationId);
         }
         if ($status !== null) {
             $qb->andWhere('r.status = :status')->setParameter('status', $status);
@@ -676,7 +587,7 @@ final class AnalyticsReportController extends AbstractController
 
     /**
      * @param int[]|null $roleIds
-     * @return array{boards: list<array{id: int, name: string}>, organizations: list<array{id: int, name: string}>}
+     * @return array{boards: list<array{id: int, name: string}>}
      */
     private function buildListFilterOptions(?array $roleIds): array
     {
@@ -688,85 +599,48 @@ final class AnalyticsReportController extends AbstractController
             ->getQuery()
             ->getArrayResult();
 
-        $orgs = $this->createScopedListQueryBuilder($roleIds)
-            ->select('DISTINCT o.id AS id, o.name AS name')
-            ->orderBy('o.name', 'ASC')
-            ->getQuery()
-            ->getArrayResult();
-
         return [
             'boards' => array_map($mapRow, $boards),
-            'organizations' => array_map($mapRow, $orgs),
         ];
     }
 
-    /** @return AnalyticsOrganizationBoard[] */
+    /** @return AnalyticsBoard[] */
     private function getAvailableBoardsForUser(User $user): array
     {
-        if ($this->hasAnalyticsFullAccess()) {
-            return array_values(array_filter(
-                $this->em->getRepository(AnalyticsOrganizationBoard::class)->findAll(),
-                static fn (AnalyticsOrganizationBoard $ob): bool => $ob->getBoard()?->getActiveVersion() !== null,
-            ));
+        $qb = $this->em->getRepository(AnalyticsBoard::class)->createQueryBuilder('b')
+            ->join('b.activeVersion', 'av')
+            ->addSelect('av')
+            ->orderBy('b.id', 'ASC');
+
+        if (!$this->hasAnalyticsFullAccess()) {
+            $roleIds = $this->resolveUserRoleIds($user);
+            if ($roleIds === []) {
+                return [];
+            }
+
+            $qb->join('b.belongsToRole', 'boardRole')
+                ->andWhere('boardRole.id IN (:roleIds)')
+                ->setParameter('roleIds', $roleIds);
         }
 
-        return array_values($this->getAvailableBoardMapForUser($user));
+        /** @var AnalyticsBoard[] $boards */
+        $boards = $qb->getQuery()->getResult();
+
+        return $boards;
     }
 
-    /** @return array<int, AnalyticsOrganizationBoard> key = board_id */
+    /** @return array<int, AnalyticsBoard> key = board_id */
     private function getAvailableBoardMapForUser(User $user): array
     {
-        if ($this->hasAnalyticsFullAccess()) {
-            $map = [];
-            foreach ($this->getAvailableBoardsForUser($user) as $orgBoard) {
-                $boardId = $orgBoard->getBoard()?->getId();
-                if ($boardId !== null) {
-                    $map[$boardId] = $orgBoard;
-                }
-            }
-
-            return $map;
-        }
-
-        $organization = $user->getOrganization();
-        $roleIds = $this->resolveUserRoleIds($user);
-        if (!$organization || $roleIds === []) {
-            return [];
-        }
-
-        $orgIds = $this->getOrganizationHierarchyIds($organization);
-        $orgBoards = $this->em->getRepository(AnalyticsOrganizationBoard::class)->createQueryBuilder('ob')
-            ->join('ob.organization', 'o')
-            ->andWhere('o.id IN (:orgIds)')
-            ->setParameter('orgIds', $orgIds)
-            ->orderBy('ob.id', 'DESC')
-            ->getQuery()
-            ->getResult();
-
-        $availableBoardMap = [];
-        $orgRank = array_flip($orgIds);
-        foreach ($orgBoards as $orgBoard) {
-            $board = $orgBoard->getBoard();
-            $boardIdKey = $board?->getId();
-            $ownerOrgId = $orgBoard->getOrganization()?->getId();
-            $boardRoleId = $board?->getBelongsToRole()?->getId();
-            if (
-                $board?->getActiveVersion() === null
-                || $boardIdKey === null
-                || $ownerOrgId === null
-                || $boardRoleId === null
-                || !in_array($boardRoleId, $roleIds, true)
-            ) {
-                continue;
-            }
-
-            $rank = $orgRank[$ownerOrgId] ?? PHP_INT_MAX;
-            if (!isset($availableBoardMap[$boardIdKey]) || $rank < $availableBoardMap[$boardIdKey]['rank']) {
-                $availableBoardMap[$boardIdKey] = ['rank' => $rank, 'orgBoard' => $orgBoard];
+        $map = [];
+        foreach ($this->getAvailableBoardsForUser($user) as $board) {
+            $boardId = $board->getId();
+            if ($boardId !== null) {
+                $map[$boardId] = $board;
             }
         }
 
-        return array_map(static fn (array $row): AnalyticsOrganizationBoard => $row['orgBoard'], $availableBoardMap);
+        return $map;
     }
 
     /** @return list<array{metric: mixed, versionMetric: AnalyticsBoardVersionMetric, data: array<string, mixed>, depth: int}> */
@@ -850,7 +724,7 @@ final class AnalyticsReportController extends AbstractController
         }
 
         $takenPeriodIds = [];
-        foreach ($this->reportRepository->findBy(['organization' => $report->getOrganization(), 'board' => $board]) as $taken) {
+        foreach ($this->reportRepository->findBy(['board' => $board]) as $taken) {
             $pid = $taken->getPeriod()?->getId();
             if ($pid !== null && $taken->getId() !== $report->getId()) {
                 $takenPeriodIds[$pid] = true;
@@ -870,13 +744,11 @@ final class AnalyticsReportController extends AbstractController
     private function formatReportListItem(AnalyticsReport $report, User $user): array
     {
         $board = $report->getBoard();
-        $organization = $report->getOrganization();
         $period = $report->getPeriod();
 
         return [
             'id' => $report->getId(),
             'board' => $board ? $this->formatBoard($board) : null,
-            'organization' => $organization ? ['id' => $organization->getId(), 'name' => $organization->getName()] : null,
             'period' => $period ? $this->formatPeriod($period) : null,
             'versionNumber' => $report->getBoardVersion()?->getVersionNumber(),
             'status' => $report->getStatus()?->value ?? AnalyticsReportStatus::Draft->value,
