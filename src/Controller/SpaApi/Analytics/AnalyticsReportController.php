@@ -17,6 +17,7 @@ use App\Service\Analytics\ApproveReportService;
 use App\Service\Analytics\CreateReportService;
 use App\Service\Analytics\FillReportValueService;
 use App\Service\Analytics\VersionMetricTreeBuilder;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -41,7 +42,7 @@ final class AnalyticsReportController extends AbstractController
     private const DEFAULT_PAGE_SIZE = 20;
     private const MAX_PAGE_SIZE = 100;
     private const NUMERIC_METRIC_TYPES = ['number', 'currency', 'distance', 'liters', 'count'];
-    private const DECIMAL_REGEX = '/^[+-]?\d{1,16}(\.\d+)?$/';
+    private const DECIMAL_REGEX = '/^[+-]?\d{1,16}(\.\d{1,4})?$/';
 
     public function __construct(
         private readonly EntityManagerInterface $em,
@@ -190,8 +191,14 @@ final class AnalyticsReportController extends AbstractController
         }
 
         try {
-            $report = $this->reportService->createReportForBoard($boardId, $user);
-            $this->fillService->fillValues($report, $values, $user, notes: $notes);
+            $report = $this->em->wrapInTransaction(function () use ($boardId, $values, $notes, $user): AnalyticsReport {
+                $report = $this->reportService->createReportForBoard($boardId, $user);
+                $this->fillService->fillValues($report, $values, $user, notes: $notes);
+
+                return $report;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_PERIOD_DUPLICATE], Response::HTTP_CONFLICT);
         } catch (\RuntimeException $e) {
             return $this->json(['error' => $e->getMessage()], Response::HTTP_CONFLICT);
         }
@@ -325,7 +332,11 @@ final class AnalyticsReportController extends AbstractController
         }
 
         $report->setPeriod($newPeriod);
-        $this->em->flush();
+        try {
+            $this->em->flush();
+        } catch (UniqueConstraintViolationException) {
+            return $this->json(['error' => SpaApiError::ANALYTICS_REPORT_PERIOD_DUPLICATE], Response::HTTP_CONFLICT);
+        }
 
         return $this->json([
             'period' => $this->formatPeriod($newPeriod),

@@ -14,8 +14,6 @@ final class MechanicsAnalyticsController extends AbstractController
 {
     private const DEFAULT_LIMIT = 12;
     private const MAX_LIMIT = 100;
-    private const DEFAULT_PER_PAGE = 20;
-    private const MAX_PER_PAGE = 100;
     private const DATE_REGEX = '/^\d{4}-\d{2}-\d{2}$/';
 
     /**
@@ -45,36 +43,6 @@ final class MechanicsAnalyticsController extends AbstractController
 
         return $this->json(
             $mechanicsReportTreeService->buildWeeks($from, $to, $limit, $offset),
-        );
-    }
-
-    /**
-     * Плоский список подтверждённых отчётов «Механики» без метрик.
-     * Формат:
-     *   { items: [{ id, boardId, boardVersionId, period: {startDate, endDate}, status, createdAt, updatedAt }], page, perPage, total }
-     */
-    #[Route('/spa/api/analytics/mechanics/reports/list', name: 'spa_api_analytics_mechanics_reports_list', methods: ['GET'])]
-    public function reportsList(
-        Request $request,
-        MechanicsReportTreeService $mechanicsReportTreeService,
-    ): JsonResponse {
-        $from = $this->validateDateParam($request->query->get('from'));
-        $to   = $this->validateDateParam($request->query->get('to'));
-
-        $page    = $request->query->getInt('page', 1);
-        $perPage = $request->query->getInt('per_page', self::DEFAULT_PER_PAGE);
-
-        if ($page < 1) {
-            $page = 1;
-        }
-        if ($perPage < 1) {
-            $perPage = self::DEFAULT_PER_PAGE;
-        } elseif ($perPage > self::MAX_PER_PAGE) {
-            $perPage = self::MAX_PER_PAGE;
-        }
-
-        return $this->json(
-            $mechanicsReportTreeService->getAllReports($from, $to, $page, $perPage),
         );
     }
 

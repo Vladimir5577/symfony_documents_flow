@@ -142,26 +142,11 @@ final class CreateReportService
         \DateTimeImmutable $minStart,
         \DateTimeImmutable $maxStart,
     ): void {
-        $periodRepo = $this->em->getRepository(AnalyticsPeriod::class);
         $cursor = $minStart;
-        $dirty = false;
 
         while ($cursor <= $maxStart) {
-            $candidate = $this->makePeriodForStartDate($type, $cursor);
-            $existing = $periodRepo->findOneBy([
-                'type' => $candidate->getType(),
-                'startDate' => $candidate->getStartDate(),
-            ]);
-            if (!$existing instanceof AnalyticsPeriod) {
-                $this->em->persist($candidate);
-                $dirty = true;
-            }
-
+            $candidate = $this->ensurePeriodExists($type, $cursor);
             $cursor = $this->nextPeriodStartDate($type, $candidate->getStartDate());
-        }
-
-        if ($dirty) {
-            $this->em->flush();
         }
     }
 
@@ -170,7 +155,8 @@ final class CreateReportService
         \DateTimeImmutable $startDate,
     ): AnalyticsPeriod {
         $candidate = $this->makePeriodForStartDate($type, $startDate);
-        $existing = $this->em->getRepository(AnalyticsPeriod::class)->findOneBy([
+        $periodRepo = $this->em->getRepository(AnalyticsPeriod::class);
+        $existing = $periodRepo->findOneBy([
             'type' => $candidate->getType(),
             'startDate' => $candidate->getStartDate(),
         ]);
@@ -178,10 +164,22 @@ final class CreateReportService
             return $existing;
         }
 
-        $this->em->persist($candidate);
-        $this->em->flush();
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO analytics_periods (type, start_date, end_date) VALUES (:type, :startDate, :endDate) ON CONFLICT (type, start_date) DO NOTHING',
+            [
+                'type' => $candidate->getType()->value,
+                'startDate' => $candidate->getStartDate()->format('Y-m-d'),
+                'endDate' => $candidate->getEndDate()->format('Y-m-d'),
+            ],
+        );
 
-        return $candidate;
+        /** @var AnalyticsPeriod $period */
+        $period = $periodRepo->findOneBy([
+            'type' => $candidate->getType(),
+            'startDate' => $candidate->getStartDate(),
+        ]);
+
+        return $period;
     }
 
     private function makePeriodForStartDate(
@@ -219,7 +217,7 @@ final class CreateReportService
             AnalyticsPeriodType::Weekly => (new \DateTimeImmutable())->setISODate(
                 (int) $now->format('o'),
                 (int) $now->format('W'),
-            ),
+            )->setTime(0, 0, 0),
             AnalyticsPeriodType::Monthly => new \DateTimeImmutable(sprintf('%s-%s-01', $now->format('Y'), $now->format('m'))),
         };
     }

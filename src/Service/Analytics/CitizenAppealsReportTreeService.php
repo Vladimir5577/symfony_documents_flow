@@ -26,39 +26,6 @@ final class CitizenAppealsReportTreeService
     }
 
     /**
-     * Плоский список подтверждённых отчётов «Обращение граждан» (без метрик).
-     * Доска находится по analytics_boards.category = 'citizen_appeal'.
-     *
-     * @return array{
-     *     items: list<array<string, mixed>>,
-     *     page: int,
-     *     perPage: int,
-     *     total: int
-     * }
-     */
-    public function getAllReports(
-        ?string $from,
-        ?string $to,
-        int $page,
-        int $perPage,
-    ): array {
-        $result = $this->reportRepo->findConfirmedListByCategory(
-            self::CATEGORY,
-            $from,
-            $to,
-            $page,
-            $perPage,
-        );
-
-        return [
-            'items'   => $result['items'],
-            'page'    => $page,
-            'perPage' => $perPage,
-            'total'   => $result['total'],
-        ];
-    }
-
-    /**
      * @return array{
      *     availableWeeks: list<array{startDate: string, endDate: string}>,
      *     weeks: list<array{startDate: string, endDate: string, reports: list<array<string, mixed>>}>
