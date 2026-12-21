@@ -7,7 +7,6 @@ namespace App\Service\Analytics;
 use App\Entity\Analytics\AnalyticsBoard;
 use App\Entity\Analytics\AnalyticsPeriod;
 use App\Entity\Analytics\AnalyticsReport;
-use App\Entity\Organization\AbstractOrganization;
 use App\Enum\Analytics\AnalyticsPeriodType;
 use App\Repository\Analytics\AnalyticsReportRepository;
 use Doctrine\ORM\EntityManagerInterface;
@@ -20,44 +19,6 @@ final class CreateReportService
         private readonly EntityManagerInterface $em,
         private readonly AnalyticsReportRepository $reportRepository,
     ) {
-    }
-
-    /**
-     * Отчёты, созданные этим пользователем (для списка «мои отчёты»).
-     *
-     * @return AnalyticsReport[]
-     */
-    public function findByUser(object $user): array
-    {
-        return $this->reportRepository->createQueryBuilder('r')
-            ->andWhere('r.createdBy = :user')
-            ->setParameter('user', $user)
-            ->orderBy('r.createdAt', 'DESC')
-            ->getQuery()
-            ->getResult();
-    }
-
-    /**
-     * Получить отчёт по id с проверкой доступа: админ/аналитик — любой отчёт, иначе только если текущий пользователь автор.
-     */
-    public function findByIdForUser(int $id, object $user): ?AnalyticsReport
-    {
-        $report = $this->reportRepository->find($id);
-        if (!$report) {
-            return null;
-        }
-
-        if ($this->hasFullReportAccess($user)) {
-            return $report;
-        }
-
-        $creator = $report->getCreatedBy();
-        $userId = method_exists($user, 'getId') ? $user->getId() : null;
-        if ($userId === null || $creator?->getId() === null || $creator->getId() !== $userId) {
-            return null;
-        }
-
-        return $report;
     }
 
     public function findById(int $id): ?AnalyticsReport
@@ -108,10 +69,10 @@ final class CreateReportService
     }
 
     /**
-     * Создать новый отчёт (draft) для организации и доски.
+     * Создать новый отчёт (draft) для доски.
      * Находит текущую активную версию доски и определяет период по типу доски.
      */
-    public function createReportForBoard(AbstractOrganization $organization, int $boardId, object $createdBy): AnalyticsReport
+    public function createReportForBoard(int $boardId, object $createdBy): AnalyticsReport
     {
         $boardRepo = $this->em->getRepository(AnalyticsBoard::class);
         $board = $boardRepo->find($boardId);
@@ -127,7 +88,6 @@ final class CreateReportService
         $period = $this->getOrCreateCurrentPeriod($board);
 
         $existing = $this->reportRepository->findOneBy([
-            'organization' => $organization,
             'board' => $board,
             'period' => $period,
         ]);
@@ -136,7 +96,6 @@ final class CreateReportService
         }
 
         $report = new AnalyticsReport();
-        $report->setOrganization($organization);
         $report->setBoardVersion($activeVersion);
         $report->setPeriod($period);
         $report->setCreatedBy($createdBy);
@@ -145,17 +104,6 @@ final class CreateReportService
         $this->em->flush();
 
         return $report;
-    }
-
-    private function hasFullReportAccess(object $user): bool
-    {
-        if (!method_exists($user, 'getRoles')) {
-            return false;
-        }
-
-        $roles = (array) $user->getRoles();
-
-        return in_array('ROLE_ADMIN', $roles, true) || in_array('ROLE_ANALYTIC', $roles, true);
     }
 
     private function getOrCreateCurrentPeriod(AnalyticsBoard $board): AnalyticsPeriod
@@ -194,26 +142,11 @@ final class CreateReportService
         \DateTimeImmutable $minStart,
         \DateTimeImmutable $maxStart,
     ): void {
-        $periodRepo = $this->em->getRepository(AnalyticsPeriod::class);
         $cursor = $minStart;
-        $dirty = false;
 
         while ($cursor <= $maxStart) {
-            $candidate = $this->makePeriodForStartDate($type, $cursor);
-            $existing = $periodRepo->findOneBy([
-                'type' => $candidate->getType(),
-                'startDate' => $candidate->getStartDate(),
-            ]);
-            if (!$existing instanceof AnalyticsPeriod) {
-                $this->em->persist($candidate);
-                $dirty = true;
-            }
-
+            $candidate = $this->ensurePeriodExists($type, $cursor);
             $cursor = $this->nextPeriodStartDate($type, $candidate->getStartDate());
-        }
-
-        if ($dirty) {
-            $this->em->flush();
         }
     }
 
@@ -222,7 +155,8 @@ final class CreateReportService
         \DateTimeImmutable $startDate,
     ): AnalyticsPeriod {
         $candidate = $this->makePeriodForStartDate($type, $startDate);
-        $existing = $this->em->getRepository(AnalyticsPeriod::class)->findOneBy([
+        $periodRepo = $this->em->getRepository(AnalyticsPeriod::class);
+        $existing = $periodRepo->findOneBy([
             'type' => $candidate->getType(),
             'startDate' => $candidate->getStartDate(),
         ]);
@@ -230,10 +164,22 @@ final class CreateReportService
             return $existing;
         }
 
-        $this->em->persist($candidate);
-        $this->em->flush();
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO analytics_periods (type, start_date, end_date) VALUES (:type, :startDate, :endDate) ON CONFLICT (type, start_date) DO NOTHING',
+            [
+                'type' => $candidate->getType()->value,
+                'startDate' => $candidate->getStartDate()->format('Y-m-d'),
+                'endDate' => $candidate->getEndDate()->format('Y-m-d'),
+            ],
+        );
 
-        return $candidate;
+        /** @var AnalyticsPeriod $period */
+        $period = $periodRepo->findOneBy([
+            'type' => $candidate->getType(),
+            'startDate' => $candidate->getStartDate(),
+        ]);
+
+        return $period;
     }
 
     private function makePeriodForStartDate(
@@ -271,7 +217,7 @@ final class CreateReportService
             AnalyticsPeriodType::Weekly => (new \DateTimeImmutable())->setISODate(
                 (int) $now->format('o'),
                 (int) $now->format('W'),
-            ),
+            )->setTime(0, 0, 0),
             AnalyticsPeriodType::Monthly => new \DateTimeImmutable(sprintf('%s-%s-01', $now->format('Y'), $now->format('m'))),
         };
     }

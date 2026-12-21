@@ -20,26 +20,6 @@ final class AnalyticsMetricService
     }
 
     /**
-     * @return AnalyticsMetric[]
-     */
-    public function findAll(): array
-    {
-        return $this->repository->findAll();
-    }
-
-    /**
-     * @return AnalyticsMetric[]
-     */
-    public function findFiltered(
-        ?string            $search,
-        ?AnalyticsCategory $category,
-        ?string            $type,
-        ?bool              $isActive,
-    ): array {
-        return $this->repository->findFiltered($search, $category, $type, $isActive);
-    }
-
-    /**
      * @return string[]
      */
     public function findDistinctTypes(): array

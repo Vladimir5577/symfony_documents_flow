@@ -52,7 +52,7 @@ final class DocumentCommentFileEditorController extends AbstractController
     private const INTERNAL_APP = 'http://nginx_web';
 
     /** Тот же потолок, что у загрузки файла в комментарий. */
-    private const MAX_FILE_SIZE = 25 * 1024 * 1024;
+    private const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
     /** @var array<string, string> */
     private const OFFICE_MIME = [
@@ -233,11 +233,12 @@ final class DocumentCommentFileEditorController extends AbstractController
         if ($url === null) {
             return $this->json(['error' => 1]);
         }
-        $downloaded = @file_get_contents($url);
-        if ($downloaded === false || $downloaded === '' || !$this->writeFile($file, $downloaded)) {
+        $storageKey = DocumentFileStorage::commentFileKey($file);
+        $written = $storageKey !== null ? $this->storage->putFromUrl($storageKey, $url, $file->getContentType(), self::MAX_FILE_SIZE) : null;
+        if ($written === null) {
             return $this->json(['error' => 1]);
         }
-        $file->setSizeBytes(strlen($downloaded));
+        $file->setSizeBytes($written);
         $file->markEdited();
         $this->em->flush();
         $this->notifyEdited($document, (string) ($data['userdata'] ?? ''), true, (string) ($file->getFilename() ?? ''));
@@ -253,18 +254,6 @@ final class DocumentCommentFileEditorController extends AbstractController
             return;
         }
         $this->cache->deleteItem($this->keyCacheId($fileId));
-    }
-
-    private function writeFile(DocumentCommentFile $file, string $bytes): bool
-    {
-        if (strlen($bytes) > self::MAX_FILE_SIZE) {
-            return false;
-        }
-        $key = DocumentFileStorage::commentFileKey($file);
-        if ($key === null) {
-            return false;
-        }
-        return $this->storage->put($key, $bytes, $file->getContentType());
     }
 
     /**

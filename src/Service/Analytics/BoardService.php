@@ -25,14 +25,6 @@ final class BoardService
     ) {
     }
 
-    /**
-     * @return AnalyticsBoard[]
-     */
-    public function findAll(): array
-    {
-        return $this->boardRepository->findAll();
-    }
-
     public function findById(int $id): ?AnalyticsBoard
     {
         return $this->boardRepository->find($id);

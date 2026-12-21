@@ -20,7 +20,7 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
  */
 final class FileGroupStorage
 {
-    public const MAX_BYTES = 10 * 1024 * 1024;
+    public const MAX_BYTES = 100 * 1024 * 1024;
 
     /** @var array<string, array{0: string, 1: string}> mime, OnlyOffice documentType */
     public const OFFICE = [
@@ -185,13 +185,58 @@ final class FileGroupStorage
         }
     }
 
-    /** Перезапись того же ключа (OnlyOffice save). */
+    /**
+     * Серверное копирование объекта внутри MinIO без загрузки файла в RAM.
+     * Возвращает `null`, если исходного объекта нет в бакете.
+     *
+     * @throws \RuntimeException при сбое copyObject
+     */
+    public function copy(
+        FileGroupFile $source,
+        FileGroup $targetGroup,
+        string $originalName,
+        ?FileGroupFolder $folder,
+    ): ?FileGroupFile {
+        $storageKey = $this->objectKey($targetGroup, $originalName);
+        $copySource = $this->bucket . '/' . implode('/', array_map('rawurlencode', explode('/', $source->getStoredName())));
+
+        try {
+            $this->s3->copyObject([
+                'Bucket' => $this->bucket,
+                'Key' => $storageKey,
+                'CopySource' => $copySource,
+                'ContentType' => self::mime($originalName),
+                'MetadataDirective' => 'REPLACE',
+            ]);
+        } catch (S3Exception $e) {
+            if ($e->getStatusCode() === 404 || $e->getAwsErrorCode() === 'NoSuchKey') {
+                return null;
+            }
+
+            throw new \RuntimeException('file_group_copy', 0, $e);
+        }
+
+        return new FileGroupFile($targetGroup, $originalName, $storageKey, $source->getSize(), $folder);
+    }
+
+    /** Перезапись того же ключа (Excalidraw save). */
     public function replace(FileGroupFile $file, string $bytes): void
     {
         $this->s3->putObject([
             'Bucket' => $this->bucket,
             'Key' => $file->getStoredName(),
             'Body' => $bytes,
+            'ContentType' => self::mime($file->getStoredName()),
+        ]);
+    }
+
+    /** Перезапись того же ключа с диска (OnlyOffice save, без загрузки в RAM). */
+    public function replaceFromFile(FileGroupFile $file, string $path): void
+    {
+        $this->s3->putObject([
+            'Bucket' => $this->bucket,
+            'Key' => $file->getStoredName(),
+            'SourceFile' => $path,
             'ContentType' => self::mime($file->getStoredName()),
         ]);
     }

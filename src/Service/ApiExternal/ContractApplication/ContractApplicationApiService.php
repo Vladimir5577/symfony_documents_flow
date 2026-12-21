@@ -24,8 +24,10 @@ final class ContractApplicationApiService
     public function getList(array $filters = []): ContractApplicationListDto
     {
         $response = $this->httpClient->request('GET', $this->apiUrl . '/api/contract-applications', [
-            'headers' => ['X-API-Key' => $this->apiKey],
-            'query'   => array_filter($filters, static fn($v) => $v !== null && $v !== ''),
+            'headers'      => ['X-API-Key' => $this->apiKey],
+            'query'        => array_filter($filters, static fn($v) => $v !== null && $v !== ''),
+            'timeout'      => 15,
+            'max_duration' => 30,
         ]);
 
         if ($response->getStatusCode() !== 200) {

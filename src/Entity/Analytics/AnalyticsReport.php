@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Entity\Analytics;
 
-use App\Entity\Organization\AbstractOrganization;
 use App\Entity\User\User;
 use App\Enum\Analytics\AnalyticsReportStatus;
 use App\Repository\Analytics\AnalyticsReportRepository;
@@ -16,10 +15,8 @@ use Gedmo\Mapping\Annotation as Gedmo;
 
 #[ORM\Entity(repositoryClass: AnalyticsReportRepository::class)]
 #[ORM\Table(name: 'analytics_reports')]
-#[ORM\UniqueConstraint(name: 'uniq_analytics_reports_org_board_period', columns: ['organization_id', 'board_id', 'period_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_analytics_reports_board_period', columns: ['board_id', 'period_id'])]
 #[ORM\Index(name: 'idx_analytics_reports_period_id', columns: ['period_id'])]
-#[ORM\Index(name: 'idx_analytics_reports_organization_id', columns: ['organization_id'])]
-#[ORM\Index(name: 'idx_analytics_reports_organization_period', columns: ['organization_id', 'period_id'])]
 #[ORM\Index(name: 'idx_analytics_reports_board_id', columns: ['board_id'])]
 #[ORM\Index(name: 'idx_analytics_reports_status', columns: ['status'])]
 class AnalyticsReport
@@ -28,10 +25,6 @@ class AnalyticsReport
     #[ORM\GeneratedValue]
     #[ORM\Column]
     private ?int $id = null;
-
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
-    #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: false, onDelete: 'RESTRICT')]
-    private ?AbstractOrganization $organization = null;
 
     #[ORM\ManyToOne(targetEntity: AnalyticsBoard::class)]
     #[ORM\JoinColumn(name: 'board_id', referencedColumnName: 'id', nullable: false, onDelete: 'RESTRICT')]
@@ -83,18 +76,6 @@ class AnalyticsReport
     public function getId(): ?int
     {
         return $this->id;
-    }
-
-    public function getOrganization(): ?AbstractOrganization
-    {
-        return $this->organization;
-    }
-
-    public function setOrganization(?AbstractOrganization $organization): static
-    {
-        $this->organization = $organization;
-
-        return $this;
     }
 
     public function getBoard(): ?AnalyticsBoard
