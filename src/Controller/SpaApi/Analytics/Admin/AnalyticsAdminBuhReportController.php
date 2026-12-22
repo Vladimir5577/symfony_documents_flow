@@ -47,7 +47,7 @@ final class AnalyticsAdminBuhReportController extends AbstractController
     private const CASH_ROOT_METRIC_KEY = 'finance_cash';
 
     private const SECTIONS = ['debit', 'credit', 'salary', 'taxes', 'cash'];
-    private const BRANCH_SLUGS = ['go', 'donetsk', 'mariupol', 'makeevka', 'shakhtersk', 'gorlovka', 'enakievo'];
+    private const BRANCH_SLUGS = ['head_office', 'donetsk', 'mariupol', 'makeevka', 'shakhtersk', 'gorlovka', 'enakievo'];
 
     public function __construct(
         private readonly EntityManagerInterface $em,
