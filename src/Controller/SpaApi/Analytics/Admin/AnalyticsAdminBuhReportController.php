@@ -4,16 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller\SpaApi\Analytics\Admin;
 
-use App\Controller\SpaApi\SpaApiError;
-use App\Entity\Analytics\AnalyticsBoard;
-use App\Entity\Analytics\AnalyticsBoardVersion;
-use App\Entity\Analytics\AnalyticsBoardVersionMetric;
 use App\Entity\Analytics\AnalyticsPeriod;
-use App\Entity\Analytics\AnalyticsReport;
 use App\Entity\User\User;
 use App\Enum\Analytics\AnalyticsCategory;
-use App\Enum\Analytics\AnalyticsPeriodType;
-use App\Enum\Analytics\AnalyticsReportStatus;
 use App\Repository\Analytics\AnalyticsBoardRepository;
 use App\Repository\Analytics\AnalyticsPeriodRepository;
 use App\Repository\Analytics\AnalyticsReportRepository;
@@ -22,7 +15,6 @@ use App\Service\Analytics\ApproveReportService;
 use App\Service\Analytics\FillReportValueService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -35,7 +27,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 #[Route('/spa/api/analytics/admin/buh-reports')]
 #[IsGranted('ROLE_ADMIN')]
-final class AnalyticsAdminBuhReportController extends AbstractController
+final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportController
 {
     private const DEFAULT_EXTERNAL_API_URL = 'http://external_api_service:8087';
     private const FINANCE_SUMMARY_PATH = '/spa/api/external-api/buh/finance-summary';
@@ -50,17 +42,18 @@ final class AnalyticsAdminBuhReportController extends AbstractController
     private const BRANCH_SLUGS = ['head_office', 'donetsk', 'mariupol', 'makeevka', 'shakhtersk', 'gorlovka', 'enakievo'];
 
     public function __construct(
-        private readonly EntityManagerInterface $em,
-        private readonly AnalyticsBoardRepository $boardRepository,
-        private readonly AnalyticsPeriodRepository $periodRepository,
-        private readonly AnalyticsReportRepository $reportRepository,
-        private readonly UserRepository $userRepository,
-        private readonly FillReportValueService $fillService,
-        private readonly ApproveReportService $approveService,
+        EntityManagerInterface $em,
+        AnalyticsBoardRepository $boardRepository,
+        AnalyticsPeriodRepository $periodRepository,
+        AnalyticsReportRepository $reportRepository,
+        UserRepository $userRepository,
+        FillReportValueService $fillService,
+        ApproveReportService $approveService,
         private readonly HttpClientInterface $httpClient,
         #[Autowire('%external_api_service_url%')]
         private readonly ?string $externalApiUrl = null,
     ) {
+        parent::__construct($em, $boardRepository, $periodRepository, $reportRepository, $userRepository, $fillService, $approveService);
     }
 
     #[Route('/preview', name: 'spa_api_analytics_admin_buh_reports_preview', methods: ['POST'])]
@@ -243,7 +236,6 @@ final class AnalyticsAdminBuhReportController extends AbstractController
 
                 foreach ($summary['weeks'] as $week) {
                     $monday = new \DateTimeImmutable((string) $week['startDate']);
-                    $period = $this->getOrCreateWeeklyPeriod($monday);
                     $turnoverPeriodText = sprintf('%s – %s', $week['startDate'], $week['endDate']);
 
                     $values = [];
@@ -298,54 +290,22 @@ final class AnalyticsAdminBuhReportController extends AbstractController
                         ),
                     ];
 
-                    $existing = $this->reportRepository->findOneBy([
-                        'board' => $board,
-                        'period' => $period,
-                    ]);
-
-                    if ($existing instanceof AnalyticsReport) {
-                        foreach ($existing->getValues()->toArray() as $oldValue) {
-                            $this->em->remove($oldValue);
-                            $existing->removeValue($oldValue);
-                        }
-                        $this->em->flush();
-
-                        $existing->setBoardVersion($activeVersion);
-                        $existing->setCreatedBy($author);
-                        $existing->setStatus(AnalyticsReportStatus::Draft);
-                        $existing->setApprovedBy(null);
-                        $existing->setApprovedAt(null);
-                        $existing->setComment(null);
-                        $this->em->flush();
-
-                        $report = $existing;
-                        $overwritten = true;
+                    $saved = $this->upsertWeeklyReport(
+                        $board,
+                        $activeVersion,
+                        $monday,
+                        $values,
+                        $notes,
+                        $author,
+                        $currentUser,
+                        $confirm,
+                    );
+                    if ($saved['overwritten']) {
                         ++$overwrittenCount;
                     } else {
-                        $report = new AnalyticsReport();
-                        $report->setBoardVersion($activeVersion);
-                        $report->setPeriod($period);
-                        $report->setCreatedBy($author);
-
-                        $this->em->persist($report);
-                        $this->em->flush();
-
-                        $overwritten = false;
                         ++$createdCount;
                     }
-
-                    $this->fillService->fillValues($report, $values, $author, forceEdit: true, notes: $notes);
-
-                    if ($confirm) {
-                        $this->approveService->confirm($report, $currentUser);
-                    }
-
-                    $reports[] = [
-                        'id' => $report->getId(),
-                        'status' => $report->getStatus()?->value ?? AnalyticsReportStatus::Draft->value,
-                        'overwritten' => $overwritten,
-                        'periodLabel' => $period->getHumanLabel(),
-                    ];
+                    $reports[] = $saved;
                 }
 
                 return [
@@ -367,19 +327,6 @@ final class AnalyticsAdminBuhReportController extends AbstractController
             $result,
             $result['createdCount'] > 0 ? Response::HTTP_CREATED : Response::HTTP_OK,
         );
-    }
-
-    /**
-     * @return array<string, mixed>|JsonResponse
-     */
-    private function decodeJsonBody(Request $request): array|JsonResponse
-    {
-        $payload = json_decode((string) $request->getContent(), true);
-        if (!\is_array($payload)) {
-            return $this->json(['error' => SpaApiError::INVALID_JSON], Response::HTTP_BAD_REQUEST);
-        }
-
-        return $payload;
     }
 
     /**
@@ -460,44 +407,13 @@ final class AnalyticsAdminBuhReportController extends AbstractController
 
     /**
      * @return array{
-     *     board: AnalyticsBoard,
-     *     version: AnalyticsBoardVersion,
-     *     metricMap: array<string, AnalyticsBoardVersionMetric>
+     *     board: \App\Entity\Analytics\AnalyticsBoard,
+     *     version: \App\Entity\Analytics\AnalyticsBoardVersion,
+     *     metricMap: array<string, \App\Entity\Analytics\AnalyticsBoardVersionMetric>
      * }|JsonResponse
      */
     private function resolveFinanceBoardContext(): array|JsonResponse
     {
-        $board = $this->boardRepository->findOneBy(['category' => AnalyticsCategory::Finance]);
-        if (!$board instanceof AnalyticsBoard) {
-            return $this->json(
-                ['error' => 'Доска с категорией finance не найдена.'],
-                Response::HTTP_CONFLICT,
-            );
-        }
-
-        if ($board->getPeriodType() !== AnalyticsPeriodType::Weekly) {
-            return $this->json(
-                ['error' => sprintf('Доска «%s» должна иметь тип периода weekly.', $board->getName())],
-                Response::HTTP_CONFLICT,
-            );
-        }
-
-        $activeVersion = $board->getActiveVersion();
-        if (!$activeVersion instanceof AnalyticsBoardVersion) {
-            return $this->json(
-                ['error' => sprintf('У доски «%s» нет активной версии.', $board->getName())],
-                Response::HTTP_CONFLICT,
-            );
-        }
-
-        $metricMap = [];
-        foreach ($activeVersion->getVersionMetrics() as $vm) {
-            $key = $vm->getMetric()?->getBusinessKey();
-            if ($key !== null && $key !== '' && $vm->getId() !== null) {
-                $metricMap[$key] = $vm;
-            }
-        }
-
         $requiredKeys = [
             self::DEBIT_ROOT_METRIC_KEY,
             self::CREDIT_ROOT_METRIC_KEY,
@@ -511,22 +427,7 @@ final class AnalyticsAdminBuhReportController extends AbstractController
             }
         }
 
-        $missing = array_values(array_filter(
-            $requiredKeys,
-            static fn (string $key): bool => !isset($metricMap[$key]),
-        ));
-        if ($missing !== []) {
-            return $this->json(
-                ['error' => 'В активной версии финансовой доски отсутствуют метрики: ' . implode(', ', $missing)],
-                Response::HTTP_CONFLICT,
-            );
-        }
-
-        return [
-            'board' => $board,
-            'version' => $activeVersion,
-            'metricMap' => $metricMap,
-        ];
+        return $this->resolveWeeklyBoardContext(AnalyticsCategory::Finance, $requiredKeys);
     }
 
     /**
@@ -558,97 +459,6 @@ final class AnalyticsAdminBuhReportController extends AbstractController
                 ),
             ],
         ];
-    }
-
-    /**
-     * @param list<\DateTimeImmutable> $mondayDates
-     *
-     * @return array<string, array{id: int, status: string, statusLabel: string, periodLabel: string}>
-     */
-    private function findExistingReportsByStartDate(AnalyticsBoard $board, array $mondayDates): array
-    {
-        if ($mondayDates === []) {
-            return [];
-        }
-
-        $periods = $this->periodRepository->findBy([
-            'type' => AnalyticsPeriodType::Weekly,
-            'startDate' => $mondayDates,
-        ]);
-        if ($periods === []) {
-            return [];
-        }
-
-        $reports = $this->reportRepository->findBy([
-            'board' => $board,
-            'period' => $periods,
-        ]);
-
-        $map = [];
-        foreach ($reports as $report) {
-            $period = $report->getPeriod();
-            if (!$period instanceof AnalyticsPeriod) {
-                continue;
-            }
-            $status = $report->getStatus() ?? AnalyticsReportStatus::Draft;
-            $key = $period->getStartDate()->format('Y-m-d');
-            $map[$key] = [
-                'id' => $report->getId(),
-                'status' => $status->value,
-                'statusLabel' => $status === AnalyticsReportStatus::Confirmed ? 'Подтверждён' : 'Черновик',
-                'periodLabel' => $period->getHumanLabel(),
-            ];
-        }
-
-        return $map;
-    }
-
-    private function getOrCreateWeeklyPeriod(\DateTimeImmutable $monday): AnalyticsPeriod
-    {
-        $periodDate = new \DateTimeImmutable($monday->format('Y-m-d'));
-        $existing = $this->periodRepository->findOneBy([
-            'type' => AnalyticsPeriodType::Weekly,
-            'startDate' => $periodDate,
-        ]);
-        if ($existing instanceof AnalyticsPeriod) {
-            return $existing;
-        }
-
-        $candidate = AnalyticsPeriod::forIsoWeek(
-            (int) $monday->format('o'),
-            (int) $monday->format('W'),
-        );
-
-        $this->em->getConnection()->executeStatement(
-            'INSERT INTO analytics_periods (type, start_date, end_date) VALUES (:type, :startDate, :endDate) ON CONFLICT (type, start_date) DO NOTHING',
-            [
-                'type' => $candidate->getType()->value,
-                'startDate' => $candidate->getStartDate()->format('Y-m-d'),
-                'endDate' => $candidate->getEndDate()->format('Y-m-d'),
-            ],
-        );
-
-        $period = $this->periodRepository->findOneBy([
-            'type' => AnalyticsPeriodType::Weekly,
-            'startDate' => $periodDate,
-        ]);
-        if (!$period instanceof AnalyticsPeriod) {
-            throw new \RuntimeException(sprintf('Не удалось создать или найти период за неделю %s.', $monday->format('Y-m-d')));
-        }
-
-        return $period;
-    }
-
-    private function resolveFirstAdmin(): ?User
-    {
-        $admins = $this->userRepository->findByRoleName('ROLE_ADMIN');
-        if ($admins === []) {
-            return null;
-        }
-
-        usort($admins, static fn (User $a, User $b): int => ($a->getId() ?? 0) <=> ($b->getId() ?? 0));
-
-        return $admins[0];
     }
 
     private function formatDecimal(float $value): string
