@@ -36,9 +36,8 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
     private const CREDIT_ROOT_METRIC_KEY = 'finance_credit';
     private const SALARY_ROOT_METRIC_KEY = 'finance_salary';
     private const TAXES_ROOT_METRIC_KEY = 'finance_taxes';
-    private const CASH_ROOT_METRIC_KEY = 'finance_cash';
 
-    private const SECTIONS = ['debit', 'credit', 'salary', 'taxes', 'cash'];
+    private const SECTIONS = ['debit', 'credit', 'salary', 'taxes'];
     private const BRANCH_SLUGS = ['head_office', 'donetsk', 'mariupol', 'makeevka', 'shakhtersk', 'gorlovka', 'enakievo'];
 
     public function __construct(
@@ -145,7 +144,6 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
             'creditAccounts' => $summary['creditAccounts'] ?? [],
             'salaryAccounts' => $summary['salaryAccounts'] ?? [],
             'taxesAccounts' => $summary['taxesAccounts'] ?? [],
-            'cashAccounts' => $summary['cashAccounts'] ?? [],
             'branches' => $branches,
             'weeks' => $weeksPayload,
             'warnings' => \is_array($summary['warnings'] ?? null) ? array_values($summary['warnings']) : [],
@@ -203,12 +201,10 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
         $creditRootVm = $metricMap[self::CREDIT_ROOT_METRIC_KEY];
         $salaryRootVm = $metricMap[self::SALARY_ROOT_METRIC_KEY];
         $taxesRootVm = $metricMap[self::TAXES_ROOT_METRIC_KEY];
-        $cashRootVm = $metricMap[self::CASH_ROOT_METRIC_KEY];
         $debitAccountCodes = array_column($summary['debitAccounts'] ?? [], 'code');
         $creditAccountCodes = array_column($summary['creditAccounts'] ?? [], 'code');
         $salaryAccountCodes = array_column($summary['salaryAccounts'] ?? [], 'code');
         $taxesAccountCodes = array_column($summary['taxesAccounts'] ?? [], 'code');
-        $cashAccountCodes = array_column($summary['cashAccounts'] ?? [], 'code');
 
         try {
             $result = $this->em->wrapInTransaction(function () use (
@@ -219,12 +215,10 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                 $creditRootVm,
                 $salaryRootVm,
                 $taxesRootVm,
-                $cashRootVm,
                 $debitAccountCodes,
                 $creditAccountCodes,
                 $salaryAccountCodes,
                 $taxesAccountCodes,
-                $cashAccountCodes,
                 $summary,
                 $author,
                 $currentUser,
@@ -244,7 +238,6 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                         [$creditRootVm, 'credit'],
                         [$salaryRootVm, 'salary'],
                         [$taxesRootVm, 'taxes'],
-                        [$cashRootVm, 'cash'],
                     ] as [$rootVm, $sectionKey]) {
                         $values[$rootVm->getId()] = $this->formatDecimal((float) $week[$sectionKey]['grandTotal']);
                         foreach ($week[$sectionKey]['rows'] as $row) {
@@ -280,13 +273,6 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                             'turnover_kt',
                             $taxesAccountCodes,
                             $week['taxes']['accountTotals'] ?? [],
-                        ),
-                        $cashRootVm->getId() => $this->buildNotesTree(
-                            'Дата среза',
-                            (string) $week['snapshotDate'],
-                            'closing_dt',
-                            $cashAccountCodes,
-                            $week['cash']['accountTotals'] ?? [],
                         ),
                     ];
 
@@ -365,7 +351,6 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                     'creditAccounts' => $payload['creditAccounts'] ?? null,
                     'salaryAccounts' => $payload['salaryAccounts'] ?? null,
                     'taxesAccounts' => $payload['taxesAccounts'] ?? null,
-                    'cashAccounts' => $payload['cashAccounts'] ?? null,
                 ],
                 'timeout' => 120,
                 'max_duration' => 120,
@@ -419,7 +404,6 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
             self::CREDIT_ROOT_METRIC_KEY,
             self::SALARY_ROOT_METRIC_KEY,
             self::TAXES_ROOT_METRIC_KEY,
-            self::CASH_ROOT_METRIC_KEY,
         ];
         foreach (self::SECTIONS as $section) {
             foreach (self::BRANCH_SLUGS as $slug) {

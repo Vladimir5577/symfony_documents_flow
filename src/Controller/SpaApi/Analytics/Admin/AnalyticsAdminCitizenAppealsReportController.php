@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Controller\SpaApi\Analytics\Admin;
 
+use App\Entity\Analytics\AnalyticsBoard;
 use App\Entity\Analytics\AnalyticsBoardVersionMetric;
 use App\Entity\Analytics\AnalyticsPeriod;
 use App\Entity\Analytics\AnalyticsReport;
 use App\Entity\User\User;
 use App\Enum\Analytics\AnalyticsCategory;
+use App\Enum\Analytics\AnalyticsPeriodType;
 use App\Repository\Analytics\AnalyticsBoardRepository;
 use App\Repository\Analytics\AnalyticsPeriodRepository;
 use App\Repository\Analytics\AnalyticsReportRepository;
@@ -142,10 +144,12 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         $needPublicRequests = \in_array(self::SECTION_PUBLIC_REQUESTS, $sections, true);
         $needVoicemail = \in_array(self::SECTION_VOICEMAIL, $sections, true);
         $needUnprocessed = \in_array(self::SECTION_UNPROCESSED, $sections, true);
+        $isPartial = \count($sections) < \count(self::ALL_SECTIONS);
+        $requiredRootKeys = $this->requiredRootKeysForSections($sections);
 
         $boardContext = $this->resolveWeeklyBoardContext(
             AnalyticsCategory::CitizenAppeal,
-            $this->requiredRootKeysForSections($sections),
+            $requiredRootKeys,
         );
         if ($boardContext instanceof JsonResponse) {
             return $boardContext;
@@ -194,6 +198,16 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         ));
 
         $warnings = [];
+        if ($isPartial) {
+            $incompatibilities = $this->findPartialVersionIncompatibilities($board, $weeks, $requiredRootKeys);
+            if ($incompatibilities !== []) {
+                $warnings[] = sprintf(
+                    'Частичное обновление невозможно для отчётов старой версии доски: %s. Выберите все разделы для перезаписи на актуальную версию (v%d).',
+                    implode('; ', $incompatibilities),
+                    $activeVersion->getVersionNumber(),
+                );
+            }
+        }
         if ($missingChildKeys !== []) {
             $warnings[] = sprintf(
                 'В активной версии доски (v%d) отсутствуют дочерние метрики: %s. Они будут пропущены при сохранении.',
@@ -317,10 +331,11 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         $needVoicemail = \in_array(self::SECTION_VOICEMAIL, $sections, true);
         $needUnprocessed = \in_array(self::SECTION_UNPROCESSED, $sections, true);
         $isPartial = \count($sections) < \count(self::ALL_SECTIONS);
+        $requiredRootKeys = $this->requiredRootKeysForSections($sections);
 
         $boardContext = $this->resolveWeeklyBoardContext(
             AnalyticsCategory::CitizenAppeal,
-            $this->requiredRootKeysForSections($sections),
+            $requiredRootKeys,
         );
         if ($boardContext instanceof JsonResponse) {
             return $boardContext;
@@ -328,6 +343,22 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
 
         ['board' => $board, 'version' => $activeVersion, 'metricMap' => $activeMetricMap] = $boardContext;
         ['weeks' => $weeks, 'tz' => $tz] = $range;
+
+        if ($isPartial) {
+            $incompatibilities = $this->findPartialVersionIncompatibilities($board, $weeks, $requiredRootKeys);
+            if ($incompatibilities !== []) {
+                return $this->json(
+                    [
+                        'error' => sprintf(
+                            'Нельзя частично обновить отчёты старой версии доски: %s. Выберите все разделы для перезаписи на актуальную версию (v%d).',
+                            implode('; ', $incompatibilities),
+                            $activeVersion->getVersionNumber(),
+                        ),
+                    ],
+                    Response::HTTP_CONFLICT,
+                );
+            }
+        }
 
         $author = $this->resolveFirstAdmin();
         if (!$author instanceof User) {
@@ -365,6 +396,7 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                 $needVoicemail,
                 $needUnprocessed,
                 $isPartial,
+                $requiredRootKeys,
                 $publicAggregated,
                 $voicemailAggregated,
                 $author,
@@ -387,6 +419,20 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                         ]);
                         if ($existing instanceof AnalyticsReport && $existing->getBoardVersion() !== null) {
                             $targetMetricMap = $this->indexVersionMetrics($existing->getBoardVersion());
+                            $missingRootKeys = array_values(array_filter(
+                                $requiredRootKeys,
+                                static fn (string $key): bool => !isset($targetMetricMap[$key]),
+                            ));
+                            if ($missingRootKeys !== []) {
+                                throw new \RuntimeException(sprintf(
+                                    'Отчёт #%d (%s, v%d) не содержит метрик: %s. Выберите все разделы для перезаписи на актуальную версию (v%d).',
+                                    $existing->getId(),
+                                    $period->getHumanLabel(),
+                                    $existing->getBoardVersion()->getVersionNumber(),
+                                    implode(', ', $missingRootKeys),
+                                    $activeVersion->getVersionNumber(),
+                                ));
+                            }
                         }
                     }
 
@@ -547,6 +593,60 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         }
 
         return $keys;
+    }
+
+    /**
+     * @param list<\DateTimeImmutable> $weeks
+     * @param list<string>             $requiredRootKeys
+     *
+     * @return list<string>
+     */
+    private function findPartialVersionIncompatibilities(
+        AnalyticsBoard $board,
+        array $weeks,
+        array $requiredRootKeys,
+    ): array {
+        $mondayDates = array_map(
+            static fn (\DateTimeImmutable $monday): \DateTimeImmutable => new \DateTimeImmutable($monday->format('Y-m-d')),
+            $weeks,
+        );
+        $periods = $this->periodRepository->findBy([
+            'type' => AnalyticsPeriodType::Weekly,
+            'startDate' => $mondayDates,
+        ]);
+        if ($periods === []) {
+            return [];
+        }
+
+        $reports = $this->reportRepository->findBy([
+            'board' => $board,
+            'period' => $periods,
+        ]);
+
+        $versionMetricsCache = [];
+        $issues = [];
+        foreach ($reports as $report) {
+            $version = $report->getBoardVersion();
+            if ($version === null || $version->getId() === null) {
+                continue;
+            }
+            $metricMap = $versionMetricsCache[$version->getId()] ??= $this->indexVersionMetrics($version);
+            $missing = array_values(array_filter(
+                $requiredRootKeys,
+                static fn (string $key): bool => !isset($metricMap[$key]),
+            ));
+            if ($missing !== []) {
+                $issues[] = sprintf(
+                    '#%d (%s, v%d — нет %s)',
+                    $report->getId(),
+                    $report->getPeriod()?->getHumanLabel() ?? '—',
+                    $version->getVersionNumber(),
+                    implode(', ', $missing),
+                );
+            }
+        }
+
+        return $issues;
     }
 
     /**
