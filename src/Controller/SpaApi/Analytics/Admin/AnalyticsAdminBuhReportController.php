@@ -36,8 +36,10 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
     private const CREDIT_ROOT_METRIC_KEY = 'finance_credit';
     private const SALARY_ROOT_METRIC_KEY = 'finance_salary';
     private const TAXES_ROOT_METRIC_KEY = 'finance_taxes';
+    private const INFLOW_ROOT_METRIC_KEY = 'finance_inflow';
+    private const OUTFLOW_ROOT_METRIC_KEY = 'finance_outflow';
 
-    private const SECTIONS = ['debit', 'credit', 'salary', 'taxes'];
+    private const SECTIONS = ['debit', 'credit', 'salary', 'taxes', 'inflow', 'outflow'];
     private const BRANCH_SLUGS = ['head_office', 'donetsk', 'mariupol', 'makeevka', 'shakhtersk', 'gorlovka', 'enakievo'];
 
     public function __construct(
@@ -144,6 +146,7 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
             'creditAccounts' => $summary['creditAccounts'] ?? [],
             'salaryAccounts' => $summary['salaryAccounts'] ?? [],
             'taxesAccounts' => $summary['taxesAccounts'] ?? [],
+            'cashflowAccounts' => $summary['cashflowAccounts'] ?? [],
             'branches' => $branches,
             'weeks' => $weeksPayload,
             'warnings' => \is_array($summary['warnings'] ?? null) ? array_values($summary['warnings']) : [],
@@ -201,10 +204,13 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
         $creditRootVm = $metricMap[self::CREDIT_ROOT_METRIC_KEY];
         $salaryRootVm = $metricMap[self::SALARY_ROOT_METRIC_KEY];
         $taxesRootVm = $metricMap[self::TAXES_ROOT_METRIC_KEY];
+        $inflowRootVm = $metricMap[self::INFLOW_ROOT_METRIC_KEY];
+        $outflowRootVm = $metricMap[self::OUTFLOW_ROOT_METRIC_KEY];
         $debitAccountCodes = array_column($summary['debitAccounts'] ?? [], 'code');
         $creditAccountCodes = array_column($summary['creditAccounts'] ?? [], 'code');
         $salaryAccountCodes = array_column($summary['salaryAccounts'] ?? [], 'code');
         $taxesAccountCodes = array_column($summary['taxesAccounts'] ?? [], 'code');
+        $cashflowAccountCodes = array_column($summary['cashflowAccounts'] ?? [], 'code');
 
         try {
             $result = $this->em->wrapInTransaction(function () use (
@@ -215,10 +221,13 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                 $creditRootVm,
                 $salaryRootVm,
                 $taxesRootVm,
+                $inflowRootVm,
+                $outflowRootVm,
                 $debitAccountCodes,
                 $creditAccountCodes,
                 $salaryAccountCodes,
                 $taxesAccountCodes,
+                $cashflowAccountCodes,
                 $summary,
                 $author,
                 $currentUser,
@@ -238,6 +247,8 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                         [$creditRootVm, 'credit'],
                         [$salaryRootVm, 'salary'],
                         [$taxesRootVm, 'taxes'],
+                        [$inflowRootVm, 'inflow'],
+                        [$outflowRootVm, 'outflow'],
                     ] as [$rootVm, $sectionKey]) {
                         $values[$rootVm->getId()] = $this->formatDecimal((float) $week[$sectionKey]['grandTotal']);
                         foreach ($week[$sectionKey]['rows'] as $row) {
@@ -252,6 +263,7 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                             'closing_dt',
                             $debitAccountCodes,
                             $week['debit']['accountTotals'] ?? [],
+                            includeChildren: true,
                         ),
                         $creditRootVm->getId() => $this->buildNotesTree(
                             'Дата среза',
@@ -273,6 +285,20 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                             'turnover_kt',
                             $taxesAccountCodes,
                             $week['taxes']['accountTotals'] ?? [],
+                        ),
+                        $inflowRootVm->getId() => $this->buildNotesTree(
+                            'Период оборота',
+                            $turnoverPeriodText,
+                            'turnover_dt',
+                            $cashflowAccountCodes,
+                            $week['inflow']['accountTotals'] ?? [],
+                        ),
+                        $outflowRootVm->getId() => $this->buildNotesTree(
+                            'Период оборота',
+                            $turnoverPeriodText,
+                            'turnover_kt',
+                            $cashflowAccountCodes,
+                            $week['outflow']['accountTotals'] ?? [],
                         ),
                     ];
 
@@ -351,6 +377,7 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
                     'creditAccounts' => $payload['creditAccounts'] ?? null,
                     'salaryAccounts' => $payload['salaryAccounts'] ?? null,
                     'taxesAccounts' => $payload['taxesAccounts'] ?? null,
+                    'cashflowAccounts' => $payload['cashflowAccounts'] ?? null,
                 ],
                 'timeout' => 120,
                 'max_duration' => 120,
@@ -404,6 +431,8 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
             self::CREDIT_ROOT_METRIC_KEY,
             self::SALARY_ROOT_METRIC_KEY,
             self::TAXES_ROOT_METRIC_KEY,
+            self::INFLOW_ROOT_METRIC_KEY,
+            self::OUTFLOW_ROOT_METRIC_KEY,
         ];
         foreach (self::SECTIONS as $section) {
             foreach (self::BRANCH_SLUGS as $slug) {
@@ -426,12 +455,13 @@ final class AnalyticsAdminBuhReportController extends AbstractAdminWeeklyReportC
         string $valueField,
         array $accountCodes,
         array $accountTotals,
+        bool $includeChildren = false,
     ): array {
         return [
             ['key' => 'Источник', 'value' => '1С БУХ', 'children' => []],
             ['key' => $dateLabel, 'value' => $dateValue, 'children' => []],
             [
-                'key' => sprintf('Счета (%s, без субсчетов)', $valueField),
+                'key' => sprintf('Счета (%s, %s)', $valueField, $includeChildren ? 'с субсчетами' : 'без субсчетов'),
                 'value' => implode(', ', $accountCodes),
                 'children' => array_map(
                     static fn (string $code): array => [
