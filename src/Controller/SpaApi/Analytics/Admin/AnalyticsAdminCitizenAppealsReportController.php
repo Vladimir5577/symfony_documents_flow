@@ -36,6 +36,8 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
 {
     private const DEFAULT_EXTERNAL_API_URL = 'http://external_api_service:8087';
     private const VOICEMAIL_MESSAGES_PATH = '/spa/api/external-api/voicemail/messages';
+    private const FREEPBX_REPORT_PATH = '/spa/api/external-api/freepbx/report';
+    private const MAX_RANGE_DAYS = 31;
 
     private const API_PAGE_LIMIT = 100;
     private const MAX_PAGES = 500;
@@ -43,17 +45,34 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
     private const SECTION_PUBLIC_REQUESTS = 'publicRequests';
     private const SECTION_VOICEMAIL = 'voicemail';
     private const SECTION_UNPROCESSED = 'voicemailUnprocessed';
+    private const SECTION_CALLS = 'calls';
+    private const SECTION_CALLS_UNANSWERED = 'callsUnanswered';
     private const ALL_SECTIONS = [
         self::SECTION_PUBLIC_REQUESTS,
         self::SECTION_VOICEMAIL,
         self::SECTION_UNPROCESSED,
+        self::SECTION_CALLS,
+        self::SECTION_CALLS_UNANSWERED,
     ];
 
     private const PUBLIC_REQUEST_ROOT_KEY = 'citizen_appeal_public_request_total';
     private const VOICEMAIL_ROOT_KEY = 'citizen_appeal_voicemail_total';
     private const UNPROCESSED_ROOT_KEY = 'citizen_appeal_voicemail_unprocessed_total';
+    private const CALLS_ROOT_KEY = 'citizen_appeal_calls_total';
+    private const CALLS_UNANSWERED_ROOT_KEY = 'citizen_appeal_calls_unanswered_total';
 
     private const BRANCH_SLUGS = ['donetsk', 'makeevka', 'mariupol', 'gorlovka', 'enakievo', 'shakhtersk'];
+
+    private const CALL_BRANCH_SLUGS = [
+        'donetsk',
+        'makeevka',
+        'mariupol',
+        'gorlovka',
+        'enakievo',
+        'shakhtersk',
+        'appeals_dept',
+        'clients_dept',
+    ];
 
     /** @var array<string, string> */
     private const BRANCH_FALLBACK_LABELS = [
@@ -64,6 +83,52 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         'enakievo'   => 'Енакиевский филиал',
         'shakhtersk' => 'Шахтёрский филиал',
     ];
+
+    /** @var array<string, string> */
+    private const CALL_BRANCH_FALLBACK_LABELS = [
+        'donetsk'      => 'Донецкий филиал',
+        'makeevka'     => 'Макеевский филиал',
+        'mariupol'     => 'Мариупольский филиал',
+        'gorlovka'     => 'Горловский филиал',
+        'enakievo'     => 'Енакиевский филиал',
+        'shakhtersk'   => 'Шахтёрский филиал',
+        'appeals_dept' => 'Отдел обращений',
+        'clients_dept' => 'Абонентский отдел',
+    ];
+
+    /** @var array<string, list<string>> Внутренние номера FreePBX (dst) по подразделениям доски */
+    private const CALL_NUMBERS_BY_BRANCH = [
+        'donetsk'      => ['151'],
+        'makeevka'     => ['251', '851'],
+        'mariupol'     => ['451'],
+        'gorlovka'     => ['651'],
+        'enakievo'     => ['551'],
+        'shakhtersk'   => ['351'],
+        'appeals_dept' => ['100'],
+        'clients_dept' => ['099'],
+    ];
+
+    /** @var array<string, array<string, string>> Объединённые номера FreePBX для разбивки в пояснениях */
+    private const CALL_MERGED_EXTENSIONS = [
+        'makeevka' => [
+            '251' => 'Макеевский филиал (251)',
+            '851' => 'Ясиноватая (851)',
+        ],
+    ];
+
+    /** @var array<string, string> Подсказка номеров FreePBX по подразделениям */
+    private const CALL_BRANCH_NOTES = [
+        'donetsk'      => '151',
+        'makeevka'     => '251 + 851',
+        'mariupol'     => '451',
+        'gorlovka'     => '651',
+        'enakievo'     => '551',
+        'shakhtersk'   => '351',
+        'appeals_dept' => '100',
+        'clients_dept' => '099',
+    ];
+
+    private const FREEPBX_REQUEST_NUMBERS = '151,251,851,451,651,551,351,100,099';
 
     /** @var array<string, string> Нормализованный slug города don_snab => slug филиала */
     private const CITY_TO_BRANCH_MAP = [
@@ -136,14 +201,18 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             return $sections;
         }
 
-        $range = $this->resolveTargetWeeks($payload);
+        $range = $this->resolveTargetWeeksWithDayLimit($payload);
         if ($range instanceof JsonResponse) {
             return $range;
         }
 
+        ['dateFrom' => $dateFrom, 'dateTo' => $dateTo, 'weeks' => $weeks, 'tz' => $tz] = $range;
+
         $needPublicRequests = \in_array(self::SECTION_PUBLIC_REQUESTS, $sections, true);
         $needVoicemail = \in_array(self::SECTION_VOICEMAIL, $sections, true);
         $needUnprocessed = \in_array(self::SECTION_UNPROCESSED, $sections, true);
+        $needCalls = \in_array(self::SECTION_CALLS, $sections, true);
+        $needCallsUnanswered = \in_array(self::SECTION_CALLS_UNANSWERED, $sections, true);
         $isPartial = \count($sections) < \count(self::ALL_SECTIONS);
         $requiredRootKeys = $this->requiredRootKeysForSections($sections);
 
@@ -156,7 +225,22 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         }
 
         ['board' => $board, 'version' => $activeVersion, 'metricMap' => $metricMap] = $boardContext;
-        ['dateFrom' => $dateFrom, 'dateTo' => $dateTo, 'weeks' => $weeks, 'tz' => $tz] = $range;
+
+        if ($isPartial) {
+            $incompatibilities = $this->findPartialVersionIncompatibilities($board, $weeks, $requiredRootKeys);
+            if ($incompatibilities !== []) {
+                return $this->json(
+                    [
+                        'error' => sprintf(
+                            'Нельзя частично обновить отчёты старой версии доски: %s. Выберите все разделы для перезаписи на актуальную версию (v%d).',
+                            implode('; ', $incompatibilities),
+                            $activeVersion->getVersionNumber(),
+                        ),
+                    ],
+                    Response::HTTP_CONFLICT,
+                );
+            }
+        }
 
         $publicAggregated = null;
         if ($needPublicRequests) {
@@ -171,6 +255,14 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             $voicemailAggregated = $this->fetchAndAggregateVoicemail($weeks, $tz, $request->headers->get('Authorization'));
             if ($voicemailAggregated instanceof JsonResponse) {
                 return $voicemailAggregated;
+            }
+        }
+
+        $callsAggregated = null;
+        if ($needCalls || $needCallsUnanswered) {
+            $callsAggregated = $this->fetchAndAggregateCalls($weeks, $request->headers->get('Authorization'));
+            if ($callsAggregated instanceof JsonResponse) {
+                return $callsAggregated;
             }
         }
 
@@ -192,22 +284,21 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             ];
         }
 
+        $callBranches = [];
+        foreach (self::CALL_BRANCH_SLUGS as $slug) {
+            $callBranches[] = [
+                'slug' => $slug,
+                'label' => $this->resolveCallBranchLabel($metricMap, $slug, self::CALL_BRANCH_FALLBACK_LABELS[$slug]),
+                'note' => self::CALL_BRANCH_NOTES[$slug],
+            ];
+        }
+
         $missingChildKeys = array_values(array_diff(
             $this->expectedChildKeysForSections($sections),
             array_keys($metricMap),
         ));
 
         $warnings = [];
-        if ($isPartial) {
-            $incompatibilities = $this->findPartialVersionIncompatibilities($board, $weeks, $requiredRootKeys);
-            if ($incompatibilities !== []) {
-                $warnings[] = sprintf(
-                    'Частичное обновление невозможно для отчётов старой версии доски: %s. Выберите все разделы для перезаписи на актуальную версию (v%d).',
-                    implode('; ', $incompatibilities),
-                    $activeVersion->getVersionNumber(),
-                );
-            }
-        }
         if ($missingChildKeys !== []) {
             $warnings[] = sprintf(
                 'В активной версии доски (v%d) отсутствуют дочерние метрики: %s. Они будут пропущены при сохранении.',
@@ -281,6 +372,26 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                 ];
             }
 
+            $callsSection = null;
+            if ($needCalls && $callsAggregated !== null) {
+                $callsWeek = $callsAggregated['totalCounts'][$mondayKey];
+                $callsSection = [
+                    'total' => $callsWeek['total'],
+                    'byBranch' => $callsWeek['branches'],
+                    'breakdown' => $this->formatCallExtensionsBreakdown($callsAggregated['totalExtCounts'][$mondayKey]),
+                ];
+            }
+
+            $callsUnansweredSection = null;
+            if ($needCallsUnanswered && $callsAggregated !== null) {
+                $callsUnansweredWeek = $callsAggregated['unansweredCounts'][$mondayKey];
+                $callsUnansweredSection = [
+                    'total' => $callsUnansweredWeek['total'],
+                    'byBranch' => $callsUnansweredWeek['branches'],
+                    'breakdown' => $this->formatCallExtensionsBreakdown($callsAggregated['unansweredExtCounts'][$mondayKey]),
+                ];
+            }
+
             $weeksPayload[] = [
                 'period' => [
                     'startDate' => $mondayKey,
@@ -291,6 +402,8 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                 'publicRequests' => $publicSection,
                 'voicemail' => $voicemailSection,
                 'voicemailUnprocessed' => $unprocessedSection,
+                'calls' => $callsSection,
+                'callsUnanswered' => $callsUnansweredSection,
                 'existingReport' => $existingReportsByMonday[$mondayKey] ?? null,
             ];
         }
@@ -300,6 +413,7 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             'dateTo' => $dateTo,
             'sections' => $sections,
             'branches' => $branches,
+            'callBranches' => $callBranches,
             'weeks' => $weeksPayload,
             'warnings' => $warnings,
         ]);
@@ -322,14 +436,18 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             return $sections;
         }
 
-        $range = $this->resolveTargetWeeks($payload);
+        $range = $this->resolveTargetWeeksWithDayLimit($payload);
         if ($range instanceof JsonResponse) {
             return $range;
         }
 
+        ['dateFrom' => $dateFrom, 'dateTo' => $dateTo, 'weeks' => $weeks, 'tz' => $tz] = $range;
+
         $needPublicRequests = \in_array(self::SECTION_PUBLIC_REQUESTS, $sections, true);
         $needVoicemail = \in_array(self::SECTION_VOICEMAIL, $sections, true);
         $needUnprocessed = \in_array(self::SECTION_UNPROCESSED, $sections, true);
+        $needCalls = \in_array(self::SECTION_CALLS, $sections, true);
+        $needCallsUnanswered = \in_array(self::SECTION_CALLS_UNANSWERED, $sections, true);
         $isPartial = \count($sections) < \count(self::ALL_SECTIONS);
         $requiredRootKeys = $this->requiredRootKeysForSections($sections);
 
@@ -342,7 +460,6 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         }
 
         ['board' => $board, 'version' => $activeVersion, 'metricMap' => $activeMetricMap] = $boardContext;
-        ['weeks' => $weeks, 'tz' => $tz] = $range;
 
         if ($isPartial) {
             $incompatibilities = $this->findPartialVersionIncompatibilities($board, $weeks, $requiredRootKeys);
@@ -384,6 +501,14 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             }
         }
 
+        $callsAggregated = null;
+        if ($needCalls || $needCallsUnanswered) {
+            $callsAggregated = $this->fetchAndAggregateCalls($weeks, $request->headers->get('Authorization'));
+            if ($callsAggregated instanceof JsonResponse) {
+                return $callsAggregated;
+            }
+        }
+
         $confirm = (bool) ($payload['confirm'] ?? false);
 
         try {
@@ -395,10 +520,13 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                 $needPublicRequests,
                 $needVoicemail,
                 $needUnprocessed,
+                $needCalls,
+                $needCallsUnanswered,
                 $isPartial,
                 $requiredRootKeys,
                 $publicAggregated,
                 $voicemailAggregated,
+                $callsAggregated,
                 $author,
                 $currentUser,
                 $confirm,
@@ -478,6 +606,36 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                             $boxes = $unprocMailboxesWeek[$slug] ?? [];
                             if ($vm !== null && $vm->getId() !== null && $boxes !== []) {
                                 $notes[$vm->getId()] = $this->buildMailboxNotes($boxes);
+                            }
+                        }
+                    }
+
+                    if ($needCalls && $callsAggregated !== null) {
+                        $callsWeek = $callsAggregated['totalCounts'][$weekKey];
+                        $callsExtWeek = $callsAggregated['totalExtCounts'][$weekKey];
+                        $valuesByKey[self::CALLS_ROOT_KEY] = $callsWeek['total'];
+                        foreach (self::CALL_BRANCH_SLUGS as $slug) {
+                            $valuesByKey['citizen_appeal_calls_' . $slug] = $callsWeek['branches'][$slug] ?? 0;
+                        }
+                        foreach (self::CALL_MERGED_EXTENSIONS as $slug => $extensions) {
+                            $vm = $targetMetricMap['citizen_appeal_calls_' . $slug] ?? null;
+                            if ($vm !== null && $vm->getId() !== null) {
+                                $notes[$vm->getId()] = $this->buildMergedBranchNotes($extensions, $callsExtWeek);
+                            }
+                        }
+                    }
+
+                    if ($needCallsUnanswered && $callsAggregated !== null) {
+                        $callsUnansweredWeek = $callsAggregated['unansweredCounts'][$weekKey];
+                        $callsUnansweredExtWeek = $callsAggregated['unansweredExtCounts'][$weekKey];
+                        $valuesByKey[self::CALLS_UNANSWERED_ROOT_KEY] = $callsUnansweredWeek['total'];
+                        foreach (self::CALL_BRANCH_SLUGS as $slug) {
+                            $valuesByKey['citizen_appeal_calls_unanswered_' . $slug] = $callsUnansweredWeek['branches'][$slug] ?? 0;
+                        }
+                        foreach (self::CALL_MERGED_EXTENSIONS as $slug => $extensions) {
+                            $vm = $targetMetricMap['citizen_appeal_calls_unanswered_' . $slug] ?? null;
+                            if ($vm !== null && $vm->getId() !== null) {
+                                $notes[$vm->getId()] = $this->buildMergedBranchNotes($extensions, $callsUnansweredExtWeek);
                             }
                         }
                     }
@@ -575,6 +733,40 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
     }
 
     /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array{
+     *     dateFrom: string,
+     *     dateTo: string,
+     *     weeks: list<\DateTimeImmutable>,
+     *     tz: \DateTimeZone
+     * }|JsonResponse
+     */
+    private function resolveTargetWeeksWithDayLimit(array $payload): array|JsonResponse
+    {
+        $tz = new \DateTimeZone(static::REPORT_TIMEZONE);
+        $fromDate = $this->parseDate(\is_string($payload['dateFrom'] ?? null) ? trim($payload['dateFrom']) : '', $tz);
+        $toDate = $this->parseDate(\is_string($payload['dateTo'] ?? null) ? trim($payload['dateTo']) : '', $tz);
+        if ($fromDate instanceof \DateTimeImmutable && $toDate instanceof \DateTimeImmutable && $toDate >= $fromDate) {
+            $days = (int) $fromDate->diff($toDate)->days + 1;
+            if ($days > self::MAX_RANGE_DAYS) {
+                return $this->json(
+                    [
+                        'error' => sprintf(
+                            'Максимальный период выгрузки — %d день (выбрано %d).',
+                            self::MAX_RANGE_DAYS,
+                            $days,
+                        ),
+                    ],
+                    Response::HTTP_BAD_REQUEST,
+                );
+            }
+        }
+
+        return $this->resolveTargetWeeks($payload);
+    }
+
+    /**
      * @param list<string> $sections
      *
      * @return list<string>
@@ -590,6 +782,12 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         }
         if (\in_array(self::SECTION_UNPROCESSED, $sections, true)) {
             $keys[] = self::UNPROCESSED_ROOT_KEY;
+        }
+        if (\in_array(self::SECTION_CALLS, $sections, true)) {
+            $keys[] = self::CALLS_ROOT_KEY;
+        }
+        if (\in_array(self::SECTION_CALLS_UNANSWERED, $sections, true)) {
+            $keys[] = self::CALLS_UNANSWERED_ROOT_KEY;
         }
 
         return $keys;
@@ -668,6 +866,14 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
                 $keys[] = 'citizen_appeal_voicemail_unprocessed_' . $slug;
             }
         }
+        foreach (self::CALL_BRANCH_SLUGS as $slug) {
+            if (\in_array(self::SECTION_CALLS, $sections, true)) {
+                $keys[] = 'citizen_appeal_calls_' . $slug;
+            }
+            if (\in_array(self::SECTION_CALLS_UNANSWERED, $sections, true)) {
+                $keys[] = 'citizen_appeal_calls_unanswered_' . $slug;
+            }
+        }
 
         return $keys;
     }
@@ -691,6 +897,48 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
         }
 
         return $fallbackLabel;
+    }
+
+    /**
+     * @param array<string, AnalyticsBoardVersionMetric> $metricMap
+     */
+    private function resolveCallBranchLabel(array $metricMap, string $slug, string $fallbackLabel): string
+    {
+        foreach ([
+            'citizen_appeal_calls_' . $slug,
+            'citizen_appeal_calls_unanswered_' . $slug,
+        ] as $metricKey) {
+            if (isset($metricMap[$metricKey])) {
+                $name = $metricMap[$metricKey]->getMetric()?->getName();
+                if ($name !== null && $name !== '') {
+                    return $name;
+                }
+            }
+        }
+
+        return $fallbackLabel;
+    }
+
+    /**
+     * @param array<string, int> $extCounts
+     *
+     * @return array<string, list<array{label: string, count: int}>>|\stdClass
+     */
+    private function formatCallExtensionsBreakdown(array $extCounts): array|\stdClass
+    {
+        $result = [];
+        foreach (self::CALL_MERGED_EXTENSIONS as $slug => $extensions) {
+            $parts = [];
+            foreach ($extensions as $code => $label) {
+                $parts[] = [
+                    'label' => $label,
+                    'count' => $extCounts[$code] ?? 0,
+                ];
+            }
+            $result[$slug] = $parts;
+        }
+
+        return $result === [] ? new \stdClass() : $result;
     }
 
     /**
@@ -1088,5 +1336,148 @@ final class AnalyticsAdminCitizenAppealsReportController extends AbstractAdminWe
             6       => 'gorlovka',
             default => null,
         };
+    }
+
+    /**
+     * Загружает статистику звонков из FreePBX через external_api_service понедельно (с кэшем)
+     * и раскладывает на «Всего звонков» (total.count) и «Неотвечено звонков» (noAnswer.count).
+     *
+     * @param list<\DateTimeImmutable> $weeks
+     *
+     * @return array{
+     *     totalCounts: array<string, array{total: int, branches: array<string, int>}>,
+     *     totalExtCounts: array<string, array<string, int>>,
+     *     unansweredCounts: array<string, array{total: int, branches: array<string, int>}>,
+     *     unansweredExtCounts: array<string, array<string, int>>
+     * }|JsonResponse
+     */
+    private function fetchAndAggregateCalls(array $weeks, ?string $authorization): array|JsonResponse
+    {
+        @set_time_limit(180);
+
+        $authHeader = trim((string) $authorization);
+        if ($authHeader === '') {
+            return $this->json(
+                ['error' => 'Отсутствует заголовок Authorization для запроса к шлюзу external_api_service.'],
+                Response::HTTP_UNAUTHORIZED,
+            );
+        }
+
+        $baseUrl = rtrim(trim((string) $this->externalApiUrl), '/');
+        if ($baseUrl === '') {
+            $baseUrl = self::DEFAULT_EXTERNAL_API_URL;
+        }
+
+        $totalCounts = [];
+        $totalExtCounts = [];
+        $unansweredCounts = [];
+        $unansweredExtCounts = [];
+
+        foreach ($weeks as $monday) {
+            $weekKey = $monday->format('Y-m-d');
+            $sundayKey = $monday->modify('+6 days')->format('Y-m-d');
+
+            try {
+                $response = $this->httpClient->request('GET', $baseUrl . self::FREEPBX_REPORT_PATH, [
+                    'headers' => [
+                        'Accept' => 'application/json',
+                        'Authorization' => $authHeader,
+                    ],
+                    'query' => [
+                        'dateFrom' => $weekKey,
+                        'dateTo' => $sundayKey,
+                        'numbers' => self::FREEPBX_REQUEST_NUMBERS,
+                    ],
+                    'timeout' => 95,
+                    'max_duration' => 100,
+                ]);
+                $statusCode = $response->getStatusCode();
+                $rawContent = $response->getContent(false);
+            } catch (ExceptionInterface $e) {
+                return $this->json(
+                    ['error' => 'Не удалось подключиться к сервису статистики звонков (FreePBX) через external_api_service: ' . $e->getMessage()],
+                    Response::HTTP_BAD_GATEWAY,
+                );
+            }
+
+            $decoded = json_decode($rawContent, true);
+            if ($statusCode < 200 || $statusCode >= 300) {
+                $remoteError = \is_array($decoded) && isset($decoded['error']) && \is_string($decoded['error'])
+                    ? trim($decoded['error'])
+                    : '';
+                $message = $remoteError !== ''
+                    ? sprintf('Ошибка сервиса звонков (FreePBX, код %d): %s', $statusCode, $remoteError)
+                    : sprintf('Сервис звонков (FreePBX) вернул ошибку (код %d).', $statusCode);
+                $outStatus = match ($statusCode) {
+                    400, 401, 403, 503, 504 => $statusCode,
+                    default => Response::HTTP_BAD_GATEWAY,
+                };
+
+                return $this->json(['error' => $message], $outStatus);
+            }
+
+            if (!\is_array($decoded) || !\is_array($decoded['departments'] ?? null)) {
+                return $this->json(
+                    ['error' => 'Сервис звонков (FreePBX) вернул некорректный ответ.'],
+                    Response::HTTP_BAD_GATEWAY,
+                );
+            }
+
+            $deptByCode = [];
+            foreach ($decoded['departments'] as $dept) {
+                if (!\is_array($dept)) {
+                    continue;
+                }
+                $code = trim((string) ($dept['code'] ?? ''));
+                if ($code !== '') {
+                    $deptByCode[$code] = $dept;
+                }
+            }
+
+            $weekTotalBranches = [];
+            $weekUnansweredBranches = [];
+            $weekTotalSum = 0;
+            $weekUnansweredSum = 0;
+            $weekTotalExt = [];
+            $weekUnansweredExt = [];
+
+            foreach (self::CALL_NUMBERS_BY_BRANCH as $slug => $codes) {
+                $branchTotal = 0;
+                $branchUnanswered = 0;
+                foreach ($codes as $code) {
+                    $dept = $deptByCode[$code] ?? null;
+                    $cntTotal = \is_array($dept) ? (int) ($dept['total']['count'] ?? 0) : 0;
+                    $cntNoAnswer = \is_array($dept) ? (int) ($dept['noAnswer']['count'] ?? 0) : 0;
+
+                    $branchTotal += $cntTotal;
+                    $branchUnanswered += $cntNoAnswer;
+                    $weekTotalExt[$code] = $cntTotal;
+                    $weekUnansweredExt[$code] = $cntNoAnswer;
+                }
+
+                $weekTotalBranches[$slug] = $branchTotal;
+                $weekUnansweredBranches[$slug] = $branchUnanswered;
+                $weekTotalSum += $branchTotal;
+                $weekUnansweredSum += $branchUnanswered;
+            }
+
+            $totalCounts[$weekKey] = [
+                'total' => $weekTotalSum,
+                'branches' => $weekTotalBranches,
+            ];
+            $totalExtCounts[$weekKey] = $weekTotalExt;
+            $unansweredCounts[$weekKey] = [
+                'total' => $weekUnansweredSum,
+                'branches' => $weekUnansweredBranches,
+            ];
+            $unansweredExtCounts[$weekKey] = $weekUnansweredExt;
+        }
+
+        return [
+            'totalCounts' => $totalCounts,
+            'totalExtCounts' => $totalExtCounts,
+            'unansweredCounts' => $unansweredCounts,
+            'unansweredExtCounts' => $unansweredExtCounts,
+        ];
     }
 }
