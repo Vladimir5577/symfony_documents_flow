@@ -4,16 +4,24 @@ declare(strict_types=1);
 
 namespace App\Controller\SpaApi\User;
 
+use App\Controller\SpaApi\SpaApiError;
 use App\Entity\User\Role;
 use App\Entity\User\User;
+use App\Enum\User\UserRole;
 use App\Enum\User\WorkerStatus;
 use App\Repository\Organization\OrganizationRepository;
 use App\Repository\User\RoleRepository;
 use App\Repository\User\UserRepository;
+use App\Service\User\UserAvatarStorageService;
+use App\Service\User\UserAvatarUrlGenerator;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
 #[Route('/spa/api/users')]
 final class UserController extends AbstractController
@@ -22,6 +30,8 @@ final class UserController extends AbstractController
         private readonly UserRepository $userRepository,
         private readonly OrganizationRepository $organizationRepository,
         private readonly RoleRepository $roleRepository,
+        private readonly UserAvatarUrlGenerator $avatarUrlGenerator,
+        private readonly UserAvatarStorageService $avatarStorageService,
     ) {
     }
 
@@ -57,6 +67,7 @@ final class UserController extends AbstractController
         $search = trim((string) $request->query->get('search', ''));
         $pageSize = max(1, min(100, (int) $request->query->get('page_size', 10)));
         $organizationId = $request->query->getInt('organization_id') ?: null;
+        $roleId = $this->isGranted('ROLE_ADMIN') ? ($request->query->getInt('role_id') ?: null) : null;
         $status = $request->query->get('status');
         if ($status === '') {
             $status = null;
@@ -71,26 +82,23 @@ final class UserController extends AbstractController
         $order = strtoupper((string) $request->query->get('order', 'ASC'));
         $order = $order === 'DESC' ? 'DESC' : 'ASC';
 
+        $role = null;
+        if ($roleId !== null && $roleId > 0) {
+            $role = $this->roleRepository->find($roleId);
+            if (!$role instanceof Role) {
+                return $this->emptyListResponse($page, $pageSize);
+            }
+        }
+
         $organizationIds = null;
         if ($organizationId !== null && $organizationId > 0) {
             $organizationIds = $this->organizationRepository->findOrganizationWithChildrenIds($organizationId);
             if ($organizationIds === []) {
-                return $this->json([
-                    'users' => [],
-                    'pagination' => [
-                        'current_page' => $page,
-                        'total_pages' => 1,
-                        'total_items' => 0,
-                        'items_per_page' => $pageSize,
-                    ],
-                    'filters' => [
-                        'statusChoices' => WorkerStatus::getChoices(),
-                    ],
-                ]);
+                return $this->emptyListResponse($page, $pageSize);
             }
         }
 
-        $pagination = $this->findPaginated($page, $pageSize, $search, $organizationIds, $status, $orderBy, $order);
+        $pagination = $this->findPaginated($page, $pageSize, $search, $organizationIds, $role, $status, $orderBy, $order);
 
         return $this->json([
             'users' => array_map(
@@ -131,6 +139,167 @@ final class UserController extends AbstractController
         ]);
     }
 
+    #[Route('/{id}', name: 'spa_api_user_view', requirements: ['id' => '\d+'], methods: ['GET'])]
+    public function view(int $id, #[CurrentUser] ?User $currentUser): JsonResponse
+    {
+        if (!$this->canViewUserProfile($currentUser, $id)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $user = $this->findUserWithDetails($id);
+        if (!$user instanceof User) {
+            return $this->json(['error' => SpaApiError::USER_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        $workerStatus = $user->getWorkerStatus();
+        $organization = $user->getOrganization();
+        $boss = $user->getBoss();
+
+        $avatarUrl = null;
+        if ($user->getAvatarName() !== null && $user->getAvatarName() !== '') {
+            $generatedUrl = $this->avatarUrlGenerator->getAvatarUrl($user);
+            if ($generatedUrl !== null) {
+                $avatarVersion = $user->getUpdatedAt()?->getTimestamp() ?? time();
+                $avatarUrl = $generatedUrl . '?v=' . $avatarVersion;
+            }
+        }
+
+        $roles = [];
+        foreach ($user->getRolesRel() as $userRole) {
+            $role = $userRole->getRole();
+            if (!$role instanceof Role) {
+                continue;
+            }
+            $label = $role->getLabel();
+            if ($label === null || $label === '') {
+                $label = $role->getRole()?->getLabel() ?? $role->getName();
+            }
+            $roles[] = [
+                'id' => $role->getId(),
+                'name' => $role->getName(),
+                'label' => $label,
+            ];
+        }
+        if ($roles === []) {
+            $roles[] = [
+                'id' => null,
+                'name' => UserRole::ROLE_USER->value,
+                'label' => UserRole::ROLE_USER->getLabel(),
+            ];
+        }
+
+        return $this->json([
+            'user' => [
+                'id' => $user->getId(),
+                'lastname' => $user->getLastname(),
+                'firstname' => $user->getFirstname(),
+                'patronymic' => $user->getPatronymic(),
+                'login' => $user->getLogin(),
+                'phone' => $user->getPhone(),
+                'profession' => $user->getProfession(),
+                'description' => $user->getDescription(),
+                'status' => $workerStatus?->value,
+                'statusLabel' => $workerStatus?->getLabel(),
+                'organization' => $organization !== null ? [
+                    'id' => $organization->getId(),
+                    'name' => $organization->getName(),
+                    'fullName' => $organization->getFullName(),
+                ] : null,
+                'boss' => $boss !== null ? [
+                    'id' => $boss->getId(),
+                    'fullName' => trim(implode(' ', array_filter([
+                        $boss->getLastname(),
+                        $boss->getFirstname(),
+                        $boss->getPatronymic(),
+                    ]))),
+                ] : null,
+                'roles' => $roles,
+                'avatarUrl' => $avatarUrl,
+                'avatarOriginalUrl' => $avatarUrl !== null ? sprintf('/spa/api/users/%d/avatar', $user->getId()) : null,
+                'lastSeenAt' => $user->getLastSeenAt()?->format(\DateTimeInterface::ATOM),
+                'createdAt' => $user->getCreatedAt()?->format(\DateTimeInterface::ATOM),
+            ],
+        ]);
+    }
+
+    #[Route('/{id}/avatar', name: 'spa_api_user_avatar', requirements: ['id' => '\d+'], methods: ['GET'])]
+    public function avatar(int $id, Request $request, #[CurrentUser] ?User $currentUser): Response
+    {
+        if (!$this->canViewUserProfile($currentUser, $id)) {
+            return $this->json(['error' => SpaApiError::ACCESS_DENIED], Response::HTTP_FORBIDDEN);
+        }
+
+        $user = $this->userRepository->find($id);
+        if (!$user instanceof User) {
+            return $this->json(['error' => SpaApiError::USER_NOT_FOUND], Response::HTTP_NOT_FOUND);
+        }
+
+        $avatarName = $user->getAvatarName();
+        if ($avatarName === null || $avatarName === '' || !$this->avatarStorageService->exists($avatarName)) {
+            return $this->json(['error' => SpaApiError::FILE_NOT_FOUND_ON_DISK], Response::HTTP_NOT_FOUND);
+        }
+
+        $object = $this->avatarStorageService->getObject($avatarName);
+        $stream = $object['Body'];
+
+        $response = new StreamedResponse(static function () use ($stream): void {
+            while (!$stream->eof()) {
+                echo $stream->read(8192);
+                flush();
+            }
+            $stream->close();
+        });
+        $response->headers->set('Content-Type', $object['ContentType'] ?? 'image/jpeg');
+        $response->setContentDisposition(
+            $request->query->getBoolean('inline', true)
+                ? ResponseHeaderBag::DISPOSITION_INLINE
+                : ResponseHeaderBag::DISPOSITION_ATTACHMENT,
+            basename($avatarName),
+        );
+
+        return $response;
+    }
+
+    private function findUserWithDetails(int $id): ?User
+    {
+        return $this->userRepository->createQueryBuilder('u')
+            ->leftJoin('u.organization', 'org')->addSelect('org')
+            ->leftJoin('u.boss', 'boss')->addSelect('boss')
+            ->leftJoin('u.userRoles', 'ur')->addSelect('ur')
+            ->leftJoin('ur.role', 'r')->addSelect('r')
+            ->where('u.id = :id')
+            ->setParameter('id', $id)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
+    private function canViewUserProfile(?User $currentUser, int $targetUserId): bool
+    {
+        if (!$currentUser instanceof User) {
+            return false;
+        }
+
+        return $currentUser->getId() === $targetUserId
+            || $this->isGranted('ROLE_ADMIN')
+            || $this->isGranted('ROLE_MANAGER');
+    }
+
+    private function emptyListResponse(int $page, int $pageSize): JsonResponse
+    {
+        return $this->json([
+            'users' => [],
+            'pagination' => [
+                'current_page' => $page,
+                'total_pages' => 1,
+                'total_items' => 0,
+                'items_per_page' => $pageSize,
+            ],
+            'filters' => [
+                'statusChoices' => WorkerStatus::getChoices(),
+            ],
+        ]);
+    }
+
     /**
      * Пагинированный список для SPA: фильтр organization_id — по организации и всем дочерним.
      *
@@ -142,6 +311,7 @@ final class UserController extends AbstractController
         int $limit,
         string $search,
         ?array $organizationIds,
+        ?Role $role,
         ?string $status,
         string $orderBy,
         string $order,
@@ -154,7 +324,9 @@ final class UserController extends AbstractController
             default => 'u.lastname',
         };
 
-        $qb = $this->userRepository->createQueryBuilder('u');
+        $qb = $this->userRepository->createQueryBuilder('u')
+            ->leftJoin('u.organization', 'org')
+            ->addSelect('org');
 
         if (\in_array($orderBy, ['created_at', 'last_seen_at'], true)) {
             // null трактуем как самую раннюю дату: ASC — в начале, DESC — в конце
@@ -187,6 +359,14 @@ final class UserController extends AbstractController
             $countQb->andWhere('u.organization IN (:orgIds)')->setParameter('orgIds', $organizationIds);
         }
 
+        if ($role !== null) {
+            $roleCondition = $role->getName() === UserRole::ROLE_USER->value
+                ? '(EXISTS (SELECT 1 FROM App\Entity\User\UserRole ur WHERE ur.user = u AND ur.role = :role) OR u.userRoles IS EMPTY)'
+                : 'EXISTS (SELECT 1 FROM App\Entity\User\UserRole ur WHERE ur.user = u AND ur.role = :role)';
+            $qb->andWhere($roleCondition)->setParameter('role', $role);
+            $countQb->andWhere($roleCondition)->setParameter('role', $role);
+        }
+
         $statusEnum = $status !== null && $status !== '' ? WorkerStatus::tryFrom($status) : null;
         if ($statusEnum !== null) {
             $qb->andWhere('u.workerStatus = :status')->setParameter('status', $statusEnum);
@@ -195,13 +375,23 @@ final class UserController extends AbstractController
 
         $total = (int) $countQb->getQuery()->getSingleScalarResult();
 
+        if ($total === 0) {
+            return [
+                'users' => [],
+                'total' => 0,
+                'page' => $page,
+                'limit' => $limit,
+                'totalPages' => 1,
+            ];
+        }
+
         $users = $qb
             ->setFirstResult($offset)
             ->setMaxResults($limit)
             ->getQuery()
             ->getResult();
 
-        $totalPages = $total > 0 ? (int) ceil($total / $limit) : 1;
+        $totalPages = (int) ceil($total / $limit);
 
         return [
             'users' => $users,
