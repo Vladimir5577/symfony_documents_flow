@@ -12,12 +12,11 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
@@ -95,13 +94,15 @@ final class MeController extends AbstractController
             }
             $stream->close();
         });
-        $response->headers->set('Content-Type', $object['ContentType'] ?? 'image/jpeg');
-        $response->setContentDisposition(
+        $filename = basename($avatarName);
+        $response->headers->set('Content-Type', (string) ($object['ContentType'] ?? 'image/jpeg'));
+        $response->headers->set('Content-Disposition', HeaderUtils::makeDisposition(
             $request->query->getBoolean('inline', true)
-                ? ResponseHeaderBag::DISPOSITION_INLINE
-                : ResponseHeaderBag::DISPOSITION_ATTACHMENT,
-            basename($avatarName),
-        );
+                ? HeaderUtils::DISPOSITION_INLINE
+                : HeaderUtils::DISPOSITION_ATTACHMENT,
+            $filename,
+            preg_replace('/[^\x20-\x7e]|%/', '_', $filename) ?: 'avatar',
+        ));
 
         return $response;
     }

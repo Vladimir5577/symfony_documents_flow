@@ -15,10 +15,10 @@ use App\Repository\User\UserRepository;
 use App\Service\User\UserAvatarStorageService;
 use App\Service\User\UserAvatarUrlGenerator;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
@@ -249,13 +249,15 @@ final class UserController extends AbstractController
             }
             $stream->close();
         });
-        $response->headers->set('Content-Type', $object['ContentType'] ?? 'image/jpeg');
-        $response->setContentDisposition(
+        $filename = basename($avatarName);
+        $response->headers->set('Content-Type', (string) ($object['ContentType'] ?? 'image/jpeg'));
+        $response->headers->set('Content-Disposition', HeaderUtils::makeDisposition(
             $request->query->getBoolean('inline', true)
-                ? ResponseHeaderBag::DISPOSITION_INLINE
-                : ResponseHeaderBag::DISPOSITION_ATTACHMENT,
-            basename($avatarName),
-        );
+                ? HeaderUtils::DISPOSITION_INLINE
+                : HeaderUtils::DISPOSITION_ATTACHMENT,
+            $filename,
+            preg_replace('/[^\x20-\x7e]|%/', '_', $filename) ?: 'avatar',
+        ));
 
         return $response;
     }
