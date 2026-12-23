@@ -33,6 +33,12 @@ parameters:
     # kanban api
     kanban_internal_api_key: '%env(resolve:KANBAN_INTERNAL_API_KEY)%'
 
+    # 1C ZUP staff API
+    onec_staff_api_url: '%env(default::ONEC_STAFF_API_URL)%'
+    onec_staff_api_user: '%env(default::ONEC_STAFF_API_USER)%'
+    onec_staff_api_password: '%env(default::ONEC_STAFF_API_PASSWORD)%'
+    onec_staff_storage_dir: '%kernel.project_dir%/var/onec_staff'
+
 services:
     # default configuration for services in *this* file
     _defaults:

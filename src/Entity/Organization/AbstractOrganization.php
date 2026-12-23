@@ -12,6 +12,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: OrganizationRepository::class)]
 #[ORM\Table(name: 'organization')]
+#[ORM\UniqueConstraint(name: 'uniq_organization_onec_guid', columns: ['onec_guid'])]
 #[ORM\InheritanceType('SINGLE_TABLE')]
 #[ORM\DiscriminatorColumn(name: 'discriminator', type: 'string', length: 32)]
 #[ORM\DiscriminatorMap([
@@ -92,6 +93,12 @@ abstract class AbstractOrganization
 
     #[ORM\Column(name: 'deleted_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
     private ?\DateTimeImmutable $deletedAt = null;
+
+    #[ORM\Column(name: 'onec_guid', type: Types::GUID, nullable: true)]
+    private ?string $onecGuid = null;
+
+    #[ORM\Column(name: 'onec_synced_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $onecSyncedAt = null;
 
     public function __construct()
     {
@@ -219,6 +226,30 @@ abstract class AbstractOrganization
     public function setDeletedAt(?\DateTimeImmutable $deletedAt): static
     {
         $this->deletedAt = $deletedAt;
+
+        return $this;
+    }
+
+    public function getOnecGuid(): ?string
+    {
+        return $this->onecGuid;
+    }
+
+    public function setOnecGuid(?string $onecGuid): static
+    {
+        $this->onecGuid = $onecGuid;
+
+        return $this;
+    }
+
+    public function getOnecSyncedAt(): ?\DateTimeImmutable
+    {
+        return $this->onecSyncedAt;
+    }
+
+    public function setOnecSyncedAt(?\DateTimeImmutable $onecSyncedAt): static
+    {
+        $this->onecSyncedAt = $onecSyncedAt;
 
         return $this;
     }
