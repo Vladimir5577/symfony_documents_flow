@@ -74,6 +74,8 @@ final class AnalyticsAdminMetricController extends AbstractController
             '0', 'false' => false,
             default => null,
         };
+        $sort = trim((string) $request->query->get('sort', ''));
+        $order = strtolower(trim((string) $request->query->get('order', 'asc'))) === 'desc' ? 'DESC' : 'ASC';
 
         $totalItems = (int) $this->createFilteredQueryBuilder($search, $category, $type, $isActive)
             ->select('COUNT(m.id)')
@@ -85,9 +87,15 @@ final class AnalyticsAdminMetricController extends AbstractController
 
         $metrics = [];
         if ($totalItems > 0) {
+            $qb = $this->createFilteredQueryBuilder($search, $category, $type, $isActive);
+            if ($sort === 'businessKey' || $sort === 'business_key') {
+                $qb->orderBy('m.businessKey', $order)->addOrderBy('m.id', 'ASC');
+            } else {
+                $qb->orderBy('m.id', 'ASC');
+            }
+
             /** @var AnalyticsMetric[] $metrics */
-            $metrics = $this->createFilteredQueryBuilder($search, $category, $type, $isActive)
-                ->orderBy('m.id', 'ASC')
+            $metrics = $qb
                 ->setFirstResult(($page - 1) * $pageSize)
                 ->setMaxResults($pageSize)
                 ->getQuery()
