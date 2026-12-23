@@ -18,6 +18,10 @@ use Symfony\Component\Validator\Constraints as Assert;
 #[ORM\Entity(repositoryClass: UserRepository::class)]
 #[ORM\Table(name: '`user`')]
 #[ORM\UniqueConstraint(name: 'UNIQ_IDENTIFIER_LOGIN', fields: ['login'])]
+#[ORM\UniqueConstraint(name: 'uniq_user_onec_person_id', columns: ['onec_person_id'])]
+#[ORM\Index(name: 'idx_user_onec_employee_id', columns: ['onec_employee_id'])]
+#[ORM\Index(name: 'idx_user_tab_number', columns: ['tab_number'])]
+#[ORM\Index(name: 'idx_user_dismissal_date', columns: ['dismissal_date'])]
 #[Gedmo\SoftDeleteable(fieldName: 'deletedAt', timeAware: false, hardDelete: false)]
 #[UniqueEntity(
     fields: ['login'],
@@ -83,6 +87,22 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
 
     #[ORM\Column(name: 'hired_at', type: Types::DATE_IMMUTABLE, nullable: true)]
     private ?\DateTimeImmutable $hiredAt = null;
+
+    #[ORM\Column(name: 'dismissal_date', type: Types::DATE_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $dismissalDate = null;
+
+    #[ORM\Column(name: 'onec_person_id', type: Types::GUID, nullable: true)]
+    private ?string $onecPersonId = null;
+
+    #[ORM\Column(name: 'onec_employee_id', type: Types::GUID, nullable: true)]
+    private ?string $onecEmployeeId = null;
+
+    #[ORM\Column(name: 'tab_number', length: 32, nullable: true)]
+    #[Assert\Length(max: 32, maxMessage: 'Табельный номер не должен превышать {{ limit }} символов.')]
+    private ?string $tabNumber = null;
+
+    #[ORM\Column(name: 'onec_synced_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $onecSyncedAt = null;
 
     // 5) phone
     #[ORM\Column(length: 30, nullable: true)]
@@ -335,6 +355,71 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function getHiredAtFormatted(): ?string
     {
         return $this->hiredAt?->format('d.m.Y');
+    }
+
+    public function getDismissalDate(): ?\DateTimeImmutable
+    {
+        return $this->dismissalDate;
+    }
+
+    public function setDismissalDate(?\DateTimeImmutable $dismissalDate): static
+    {
+        $this->dismissalDate = $dismissalDate;
+
+        return $this;
+    }
+
+    public function isDismissed(): bool
+    {
+        return $this->dismissalDate !== null;
+    }
+
+    public function getOnecPersonId(): ?string
+    {
+        return $this->onecPersonId;
+    }
+
+    public function setOnecPersonId(?string $onecPersonId): static
+    {
+        $this->onecPersonId = $onecPersonId;
+
+        return $this;
+    }
+
+    public function getOnecEmployeeId(): ?string
+    {
+        return $this->onecEmployeeId;
+    }
+
+    public function setOnecEmployeeId(?string $onecEmployeeId): static
+    {
+        $this->onecEmployeeId = $onecEmployeeId;
+
+        return $this;
+    }
+
+    public function getTabNumber(): ?string
+    {
+        return $this->tabNumber;
+    }
+
+    public function setTabNumber(?string $tabNumber): static
+    {
+        $this->tabNumber = $tabNumber;
+
+        return $this;
+    }
+
+    public function getOnecSyncedAt(): ?\DateTimeImmutable
+    {
+        return $this->onecSyncedAt;
+    }
+
+    public function setOnecSyncedAt(?\DateTimeImmutable $onecSyncedAt): static
+    {
+        $this->onecSyncedAt = $onecSyncedAt;
+
+        return $this;
     }
 
     public function getPhone(): ?string
