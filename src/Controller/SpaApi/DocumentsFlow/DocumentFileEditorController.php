@@ -608,7 +608,7 @@ final class DocumentFileEditorController extends AbstractController
 
     private function findGeneralDirector(): ?User
     {
-        return $this->users->findOneBy(['profession' => 'Генеральный директор']);
+        return $this->users->findOneBy(['profession' => 'Генеральный директор', 'dismissalDate' => null]);
     }
 
     private function blankDocx(): ?string

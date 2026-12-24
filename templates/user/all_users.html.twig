@@ -4,7 +4,7 @@
 
 {% set _fp = { search: search|default('') } %}
 {% if selected_organization_id is defined and selected_organization_id %}{% set _fp = _fp|merge({ organization_id: selected_organization_id }) %}{% endif %}
-{% if selected_status is defined and selected_status %}{% set _fp = _fp|merge({ status: selected_status }) %}{% endif %}
+{% if selected_dismissed is defined and selected_dismissed and selected_dismissed != 'all' %}{% set _fp = _fp|merge({ dismissed: selected_dismissed }) %}{% endif %}
 
 {% block sidebar_list %}
     {% include 'sidebar/sidebar_list.html.twig' %}
@@ -20,11 +20,11 @@
 
     <div class="card mb-3" id="users-filter-container" data-base-url="{{ path('app_all_users') }}">
         <input type="hidden" id="filter-organization-id" value="{{ selected_organization_id|default('') }}">
-        <input type="hidden" id="filter-status" value="{{ selected_status|default('') }}">
+        <input type="hidden" id="filter-dismissed" value="{{ selected_dismissed|default('all') }}">
         <div class="card-body">
             <h6 class="card-title text-muted mb-3">Фильтры</h6>
             <div class="mb-3">
-                <label class="form-label mb-1 small text-muted">Поиск по фамилии, имени, логину, телефону</label>
+                <label class="form-label mb-1 small text-muted">Поиск по фамилии, имени, логину, телефону, табельному номеру</label>
                 <div class="input-group">
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
                     <input type="text" id="user-search" class="form-control" placeholder="Введите текст для поиска..." value="{{ search|default('') }}" autocomplete="off">
@@ -46,11 +46,10 @@
                 </div>
                 <div class="col-auto">
                     <label class="form-label mb-1 small text-muted">Статус</label>
-                    <select id="filter-status-select" class="form-select" style="min-width: 180px;" aria-label="Фильтр по статусу">
-                        <option value="">Все статусы</option>
-                        {% for value, label in status_choices|default({}) %}
-                            <option value="{{ value }}" {% if selected_status is defined and selected_status == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
+                    <select id="filter-dismissed-select" class="form-select" style="min-width: 180px;" aria-label="Фильтр по статусу">
+                        <option value="all" {% if selected_dismissed|default('all') == 'all' %}selected{% endif %}>Все</option>
+                        <option value="active" {% if selected_dismissed|default('all') == 'active' %}selected{% endif %}>Работает</option>
+                        <option value="dismissed" {% if selected_dismissed|default('all') == 'dismissed' %}selected{% endif %}>Уволен</option>
                     </select>
                 </div>
             </div>
@@ -74,7 +73,6 @@
                                     <th>Фамилия</th>
                                     <th>Имя</th>
                                     <th>Отчество</th>
-                                    <th>Телефон</th>
                                     <th>Должность</th>
                                     <th class="table-users-status-col">Статус</th>
                                 </tr>
@@ -82,23 +80,28 @@
                                 <tbody>
                                 {% if users|length > 0 %}
                                     {% for user in users %}
-                                        <tr data-user-id="{{ user.id }}" role="button" tabindex="0">
+                                        <tr data-user-id="{{ user.id }}" role="button" tabindex="0" class="{% if user.dismissed %}table-light text-muted{% endif %}">
                                             <td class="text-bold-500">{{ user.id }}</td>
                                             <td>{{ user.lastname ?? '-' }}</td>
                                             <td>{{ user.firstname ?? '-' }}</td>
                                             <td>{{ user.patronymic ?? '-' }}</td>
-                                            <td>{{ user.phone ?? '-' }}</td>
                                             <td>{{ user.profession ?? '—' }}</td>
                                             <td class="table-users-status-col">
-                                                <span class="badge bg-secondary badge-status-compact">
-                                                    {{ user.workerStatus ? user.workerStatus.getLabel() : '—' }}
-                                                </span>
+                                                {% if user.dismissed %}
+                                                    <span class="badge bg-danger badge-status-compact">
+                                                        Уволен {{ user.dismissalDate|date('d.m.Y') }}
+                                                    </span>
+                                                {% else %}
+                                                    <span class="badge bg-success badge-status-compact">
+                                                        Работает
+                                                    </span>
+                                                {% endif %}
                                             </td>
                                         </tr>
                                     {% endfor %}
                                 {% else %}
                                     <tr>
-                                        <td colspan="7" class="text-center">Пользователи не найдены</td>
+                                        <td colspan="6" class="text-center">Пользователи не найдены</td>
                                     </tr>
                                 {% endif %}
                                 </tbody>
@@ -179,31 +182,31 @@
             var container = document.getElementById('users-filter-container');
             if (!container) return;
             var baseUrl = container.getAttribute('data-base-url') || '';
-            function buildUrl(organizationId, status, search, page) {
+            function buildUrl(organizationId, dismissed, search, page) {
                 var params = new URLSearchParams();
                 if (search) params.set('search', search);
                 if (organizationId) params.set('organization_id', organizationId);
-                if (status) params.set('status', status);
+                if (dismissed && dismissed !== 'all') params.set('dismissed', dismissed);
                 params.set('page', String(page || 1));
                 var qs = params.toString();
                 return baseUrl + (qs ? '?' + qs : '');
             }
             function getCurrentFilter() {
                 var searchEl = document.getElementById('user-search');
-                var statusEl = document.getElementById('filter-status-select');
+                var dismissedEl = document.getElementById('filter-dismissed-select');
                 var orgEl = document.getElementById('filter-organization-id');
                 return {
                     search: searchEl ? searchEl.value.trim() : '',
-                    status: statusEl ? statusEl.value : '',
+                    dismissed: dismissedEl ? dismissedEl.value : 'all',
                     organizationId: orgEl ? orgEl.value : ''
                 };
             }
             document.addEventListener('DOMContentLoaded', function() {
-                var statusSelect = document.getElementById('filter-status-select');
-                if (statusSelect) {
-                    statusSelect.addEventListener('change', function() {
+                var dismissedSelect = document.getElementById('filter-dismissed-select');
+                if (dismissedSelect) {
+                    dismissedSelect.addEventListener('change', function() {
                         var f = getCurrentFilter();
-                        location.href = buildUrl(f.organizationId, statusSelect.value, f.search, 1);
+                        location.href = buildUrl(f.organizationId, dismissedSelect.value, f.search, 1);
                     });
                 }
                 var orgClear = document.getElementById('filter-org-clear');
@@ -211,7 +214,7 @@
                     orgClear.addEventListener('click', function(e) {
                         e.preventDefault();
                         var f = getCurrentFilter();
-                        location.href = buildUrl('', f.status, f.search, 1);
+                        location.href = buildUrl('', f.dismissed, f.search, 1);
                     });
                 }
             });

@@ -127,11 +127,11 @@
             }
         }
 
-        function buildFilterUrl(organizationId, status, search, page) {
+        function buildFilterUrl(organizationId, dismissed, search, page) {
             var params = new URLSearchParams();
             if (search) params.set('search', search);
             if (organizationId) params.set('organization_id', organizationId);
-            if (status) params.set('status', status);
+            if (dismissed && dismissed !== 'all') params.set('dismissed', dismissed);
             params.set('page', String(page || 1));
             var qs = params.toString();
             return baseUrl + (qs ? '?' + qs : '');
@@ -140,10 +140,10 @@
         selectBtn.addEventListener('click', function () {
             if (!selectedOrgId) return;
             var searchInput = document.getElementById('user-search');
-            var statusSelect = document.getElementById('filter-status-select');
+            var dismissedSelect = document.getElementById('filter-dismissed-select');
             var search = searchInput ? searchInput.value.trim() : '';
-            var status = statusSelect ? statusSelect.value : '';
-            var url = buildFilterUrl(selectedOrgId, status, search, 1);
+            var dismissed = dismissedSelect ? dismissedSelect.value : 'all';
+            var url = buildFilterUrl(selectedOrgId, dismissed, search, 1);
             window.location.href = url;
         });
 

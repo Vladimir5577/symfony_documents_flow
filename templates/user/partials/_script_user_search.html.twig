@@ -60,9 +60,9 @@
             const search = searchInput.value.trim();
             let params = 'search=' + encodeURIComponent(search) + '&page=' + (page || 1);
             const orgEl = document.getElementById('filter-organization-id');
-            const statusEl = document.getElementById('filter-status-select');
+            const dismissedEl = document.getElementById('filter-dismissed-select');
             if (orgEl && orgEl.value) params += '&organization_id=' + encodeURIComponent(orgEl.value);
-            if (statusEl && statusEl.value) params += '&status=' + encodeURIComponent(statusEl.value);
+            if (dismissedEl && dismissedEl.value) params += '&dismissed=' + encodeURIComponent(dismissedEl.value);
             const url = '{{ path("app_users_search") }}' + '?' + params;
 
             clearBtn.classList.toggle('d-none', search === '');
@@ -73,18 +73,21 @@
                     let rows = '';
                     if (data.users.length > 0) {
                         data.users.forEach(function (u) {
-                            rows += '<tr data-user-id="' + escapeHtml(String(u.id)) + '" role="button" tabindex="0">';
+                            const rowClass = u.isDismissed ? ' class="table-light text-muted"' : '';
+                            const statusBadge = u.isDismissed
+                                ? '<span class="badge bg-danger badge-status-compact">Уволен' + (u.dismissalDate ? ' ' + escapeHtml(u.dismissalDate) : '') + '</span>'
+                                : '<span class="badge bg-success badge-status-compact">Работает</span>';
+                            rows += '<tr data-user-id="' + escapeHtml(String(u.id)) + '" role="button" tabindex="0"' + rowClass + '>';
                             rows += '<td class="text-bold-500">' + escapeHtml(String(u.id)) + '</td>';
                             rows += '<td>' + escapeHtml(u.lastname) + '</td>';
                             rows += '<td>' + escapeHtml(u.firstname) + '</td>';
                             rows += '<td>' + escapeHtml(u.patronymic) + '</td>';
-                            rows += '<td>' + escapeHtml(u.phone) + '</td>';
                             rows += '<td>' + escapeHtml(u.profession || '—') + '</td>';
-                            rows += '<td class="table-users-status-col"><span class="badge bg-secondary badge-status-compact">' + escapeHtml(u.userEmployeeStatusLabel || '—') + '</span></td>';
+                            rows += '<td class="table-users-status-col">' + statusBadge + '</td>';
                             rows += '</tr>';
                         });
                     } else {
-                        rows = '<tr><td colspan="7" class="text-center">Пользователи не найдены</td></tr>';
+                        rows = '<tr><td colspan="6" class="text-center">Пользователи не найдены</td></tr>';
                     }
 
                     tableBody.innerHTML = rows;

@@ -1352,7 +1352,7 @@ final class FileGroupController extends AbstractController
 
     private function templateBytes(string $template, ?User $author): ?string
     {
-        $director = $this->users->findOneBy(['profession' => 'Генеральный директор']);
+        $director = $this->users->findOneBy(['profession' => 'Генеральный директор', 'dismissalDate' => null]);
         $path = DocxBlank::create($template, $author, $director);
         if ($path === null) {
             return null;

@@ -154,7 +154,8 @@ final class UserController extends AbstractController
             default => 'u.lastname',
         };
 
-        $qb = $this->userRepository->createQueryBuilder('u');
+        $qb = $this->userRepository->createQueryBuilder('u')
+            ->andWhere('u.dismissalDate IS NULL');
 
         if (\in_array($orderBy, ['created_at', 'last_seen_at'], true)) {
             // null трактуем как самую раннюю дату: ASC — в начале, DESC — в конце
@@ -174,10 +175,11 @@ final class UserController extends AbstractController
         }
 
         $countQb = $this->userRepository->createQueryBuilder('u')
-            ->select('COUNT(u.id)');
+            ->select('COUNT(u.id)')
+            ->andWhere('u.dismissalDate IS NULL');
 
         if ($search !== '') {
-            $searchCondition = 'LOWER(u.lastname) LIKE LOWER(:search) OR LOWER(u.firstname) LIKE LOWER(:search) OR LOWER(u.patronymic) LIKE LOWER(:search) OR LOWER(u.login) LIKE LOWER(:search) OR LOWER(u.phone) LIKE LOWER(:search)';
+            $searchCondition = 'LOWER(u.lastname) LIKE LOWER(:search) OR LOWER(u.firstname) LIKE LOWER(:search) OR LOWER(u.patronymic) LIKE LOWER(:search) OR LOWER(u.login) LIKE LOWER(:search) OR LOWER(u.phone) LIKE LOWER(:search) OR LOWER(u.tabNumber) LIKE LOWER(:search)';
             $qb->andWhere($searchCondition)->setParameter('search', '%' . $search . '%');
             $countQb->andWhere($searchCondition)->setParameter('search', '%' . $search . '%');
         }

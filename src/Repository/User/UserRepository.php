@@ -6,6 +6,7 @@ use App\Entity\Organization\AbstractOrganization;
 use App\Entity\User\User;
 use App\Enum\User\WorkerStatus;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Security\Core\Exception\UnsupportedUserException;
 use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
@@ -16,6 +17,10 @@ use Symfony\Component\Security\Core\User\PasswordUpgraderInterface;
  */
 class UserRepository extends ServiceEntityRepository implements PasswordUpgraderInterface
 {
+    public const string DISMISSED_FILTER_ACTIVE = 'active';
+    public const string DISMISSED_FILTER_DISMISSED = 'dismissed';
+    public const string DISMISSED_FILTER_ALL = 'all';
+
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, User::class);
@@ -59,23 +64,34 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
      *
      * @param int $page Номер страницы (начиная с 1)
      * @param int $limit Количество элементов на странице
-     * @param string $search Поиск по ФИО, логину, телефону
+     * @param string $search Поиск по ФИО, логину, телефону, табельному номеру
      * @param int|null $organizationId Фильтр по организации (null = все)
      * @param string|null $status Фильтр по статусу (enum value, null = все)
+     * @param string $dismissedFilter Фильтр по увольнению: active (по умолчанию), dismissed, all
      * @return array{users: array, total: int, page: int, limit: int, totalPages: int}
      */
-    public function findPaginated(int $page = 1, int $limit = 10, string $search = '', ?int $organizationId = null, ?string $status = null): array
-    {
+    public function findPaginated(
+        int $page = 1,
+        int $limit = 10,
+        string $search = '',
+        ?int $organizationId = null,
+        ?string $status = null,
+        string $dismissedFilter = self::DISMISSED_FILTER_ACTIVE,
+    ): array {
         $offset = ($page - 1) * $limit;
 
         $qb = $this->createQueryBuilder('u')
-            ->orderBy('u.lastname', 'ASC');
+            ->orderBy('u.lastname', 'ASC')
+            ->addOrderBy('u.firstname', 'ASC');
 
         $countQb = $this->createQueryBuilder('u')
             ->select('COUNT(u.id)');
 
+        $this->applyDismissedFilter($qb, $dismissedFilter);
+        $this->applyDismissedFilter($countQb, $dismissedFilter);
+
         if ($search !== '') {
-            $searchCondition = 'LOWER(u.lastname) LIKE LOWER(:search) OR LOWER(u.firstname) LIKE LOWER(:search) OR LOWER(u.patronymic) LIKE LOWER(:search) OR LOWER(u.login) LIKE LOWER(:search) OR LOWER(u.phone) LIKE LOWER(:search)';
+            $searchCondition = 'LOWER(u.lastname) LIKE LOWER(:search) OR LOWER(u.firstname) LIKE LOWER(:search) OR LOWER(u.patronymic) LIKE LOWER(:search) OR LOWER(u.login) LIKE LOWER(:search) OR LOWER(u.phone) LIKE LOWER(:search) OR LOWER(u.tabNumber) LIKE LOWER(:search)';
             $qb->andWhere($searchCondition)->setParameter('search', '%' . $search . '%');
             $countQb->andWhere($searchCondition)->setParameter('search', '%' . $search . '%');
         }
@@ -111,13 +127,18 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
     }
 
     /**
-     * Получить всех активных (не удаленных) пользователей
+     * Получить всех активных (не удалённых и не уволенных) пользователей.
      *
      * @return User[]
      */
     public function findAllActive(): array
     {
-        return $this->findAll();
+        return $this->createQueryBuilder('u')
+            ->andWhere('u.dismissalDate IS NULL')
+            ->orderBy('u.lastname', 'ASC')
+            ->addOrderBy('u.firstname', 'ASC')
+            ->getQuery()
+            ->getResult();
     }
 
     /**
@@ -130,6 +151,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
         return $this->createQueryBuilder('u')
             ->where('u.organization = :org')
             ->andWhere('u.workWithDocuments = :flag')
+            ->andWhere('u.dismissalDate IS NULL')
             ->setParameter('org', $organization)
             ->setParameter('flag', true)
             ->orderBy('u.lastname', 'ASC')
@@ -147,6 +169,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
     {
         return $this->createQueryBuilder('u')
             ->where('u.workWithDocuments = :flag')
+            ->andWhere('u.dismissalDate IS NULL')
             ->setParameter('flag', true)
             ->orderBy('u.lastname', 'ASC')
             ->getQuery()
@@ -188,6 +211,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
             ->leftJoin('u.userRoles', 'ur')->addSelect('ur')
             ->leftJoin('ur.role', 'r')->addSelect('r')
             ->where('u.organization = :org')
+            ->andWhere('u.dismissalDate IS NULL')
             ->setParameter('org', $organization)
             ->orderBy('u.lastname', 'ASC')
             ->addOrderBy('u.firstname', 'ASC')
@@ -206,6 +230,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
             ->join('u.userRoles', 'ur')
             ->join('ur.role', 'r')
             ->where('r.name = :roleName')
+            ->andWhere('u.dismissalDate IS NULL')
             ->setParameter('roleName', $roleName);
 
         if ($organization !== null) {
@@ -275,14 +300,28 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
     }
 
     /**
-     * Найти активного пользователя по ID
+     * Найти активного (не удалённого и не уволенного) пользователя по ID.
      *
      * @param int $id
      * @return User|null
      */
     public function findActive(int $id): ?User
     {
-        return $this->find($id);
+        $user = $this->find($id);
+        if (!$user instanceof User || $user->isDismissed()) {
+            return null;
+        }
+
+        return $user;
+    }
+
+    private function applyDismissedFilter(QueryBuilder $qb, string $mode, string $alias = 'u'): void
+    {
+        if ($mode === self::DISMISSED_FILTER_ACTIVE) {
+            $qb->andWhere($alias . '.dismissalDate IS NULL');
+        } elseif ($mode === self::DISMISSED_FILTER_DISMISSED) {
+            $qb->andWhere($alias . '.dismissalDate IS NOT NULL');
+        }
     }
 
     /**
