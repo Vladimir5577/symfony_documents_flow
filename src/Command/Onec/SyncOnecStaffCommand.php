@@ -32,7 +32,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *        boss, workerStatus, roles, workWithDocuments, avatarName) НЕ трогает.
  *      - для новых активных сотрудников из 1С (не archived, есть hireDate, нет dismissalDate):
  *        создаёт User через Doctrine (генерирует уникальный login, ставит стандартный пароль,
- *        WorkerStatus::AT_WORK, срабатывает UserSyncEntityListener -> RabbitMQ).
+ *        WorkerStatus::AT_WORK).
  *      - уже уволенных/архивных, которых никогда не было в портале, НЕ создаёт.
  *      - пользователей без onec_person_id (admin, support, Сторонняя и др.) НЕ трогает.
  *
