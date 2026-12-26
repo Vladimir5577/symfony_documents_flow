@@ -20,6 +20,8 @@ use App\Repository\Analytics\AnalyticsReportRepository;
 use App\Repository\User\UserRepository;
 use App\Service\Analytics\ApproveReportService;
 use App\Service\Analytics\FillReportValueService;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -235,41 +237,73 @@ abstract class AbstractAdminWeeklyReportController extends AbstractController
     /**
      * @param list<\DateTimeImmutable> $mondayDates
      *
-     * @return array<string, array{id: int, status: string, statusLabel: string, periodLabel: string}>
+     * @return array<string, array{id: int, status: string, statusLabel: string, values: array<string, float>|\stdClass}>
      */
     protected function findExistingReportsByStartDate(AnalyticsBoard $board, array $mondayDates): array
     {
-        if ($mondayDates === []) {
+        $boardId = $board->getId();
+        if ($boardId === null || $mondayDates === []) {
             return [];
         }
 
-        $periods = $this->periodRepository->findBy([
-            'type' => AnalyticsPeriodType::Weekly,
-            'startDate' => $mondayDates,
-        ]);
-        if ($periods === []) {
-            return [];
-        }
+        $startDates = array_values(array_unique(array_map(
+            static fn (\DateTimeImmutable $d): string => $d->format('Y-m-d'),
+            $mondayDates,
+        )));
 
-        $reports = $this->reportRepository->findBy([
-            'board' => $board,
-            'period' => $periods,
-        ]);
+        // Один DBAL-запрос вместо 3 (periods -> reports -> values) и без ORM-гидрации сущностей.
+        // Все шаги идут по индексам (без Seq Scan):
+        //   analytics_periods: UNIQUE (type, start_date) -> до MAX_WEEKS недель;
+        //   analytics_reports: UNIQUE (board_id, period_id) -> 0-1 отчёт на неделю;
+        //   analytics_report_values: idx_analytics_report_values_report_id (LEFT JOIN, чтобы не терять пустые отчёты);
+        //   bvm / metrics: точечные PK-lookup по id для получения business_key.
+        $rows = $this->em->getConnection()->fetchAllAssociative(
+            <<<'SQL'
+                SELECT
+                    r.id            AS report_id,
+                    r.status        AS status,
+                    p.start_date    AS start_date,
+                    m.business_key  AS business_key,
+                    rv.value_number AS value_number
+                FROM analytics_reports r
+                JOIN analytics_periods p ON p.id = r.period_id
+                LEFT JOIN analytics_report_values rv
+                       ON rv.report_id = r.id
+                      AND rv.value_number IS NOT NULL
+                LEFT JOIN analytics_board_version_metrics bvm ON bvm.id = rv.board_version_metric_id
+                LEFT JOIN analytics_metrics m                 ON m.id = bvm.metric_id
+                WHERE r.board_id = ?
+                  AND p.type = ?
+                  AND p.start_date IN (?)
+            SQL,
+            [$boardId, AnalyticsPeriodType::Weekly->value, $startDates],
+            [ParameterType::INTEGER, ParameterType::STRING, ArrayParameterType::STRING],
+        );
+
+        /** @var array<string, array{id: int, status: string, statusLabel: string, values: array<string, float>}> $reportsByDate */
+        $reportsByDate = [];
+        foreach ($rows as $row) {
+            $key = (string) $row['start_date'];
+            if (!isset($reportsByDate[$key])) {
+                $status = AnalyticsReportStatus::tryFrom((string) $row['status']) ?? AnalyticsReportStatus::Draft;
+                $reportsByDate[$key] = [
+                    'id' => (int) $row['report_id'],
+                    'status' => $status->value,
+                    'statusLabel' => $status === AnalyticsReportStatus::Confirmed ? 'Подтверждён' : 'Черновик',
+                    'values' => [],
+                ];
+            }
+
+            $businessKey = (string) ($row['business_key'] ?? '');
+            if ($businessKey !== '' && $row['value_number'] !== null) {
+                $reportsByDate[$key]['values'][$businessKey] = (float) $row['value_number'];
+            }
+        }
 
         $map = [];
-        foreach ($reports as $report) {
-            $period = $report->getPeriod();
-            if (!$period instanceof AnalyticsPeriod) {
-                continue;
-            }
-            $status = $report->getStatus() ?? AnalyticsReportStatus::Draft;
-            $key = $period->getStartDate()->format('Y-m-d');
-            $map[$key] = [
-                'id' => $report->getId(),
-                'status' => $status->value,
-                'statusLabel' => $status === AnalyticsReportStatus::Confirmed ? 'Подтверждён' : 'Черновик',
-                'periodLabel' => $period->getHumanLabel(),
-            ];
+        foreach ($reportsByDate as $key => $entry) {
+            $entry['values'] = $entry['values'] === [] ? new \stdClass() : $entry['values'];
+            $map[$key] = $entry;
         }
 
         return $map;
