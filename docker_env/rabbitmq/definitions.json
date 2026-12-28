@@ -10,22 +10,6 @@
   ],
   "bindings": [
     {
-      "arguments": {},
-      "destination": "kanban.user_sync",
-      "destination_type": "queue",
-      "routing_key": "user.deleted",
-      "source": "events",
-      "vhost": "/"
-    },
-    {
-      "arguments": {},
-      "destination": "kanban.user_sync",
-      "destination_type": "queue",
-      "routing_key": "user.upserted",
-      "source": "events",
-      "vhost": "/"
-    },
-    {
       "source": "events.dlx",
       "vhost": "/",
       "destination": "dead.events",
@@ -35,16 +19,6 @@
     }
   ],
   "queues": [
-    {
-      "arguments": {
-        "x-queue-type": "classic"
-      },
-      "auto_delete": false,
-      "durable": true,
-      "name": "kanban.user_sync",
-      "type": "classic",
-      "vhost": "/"
-    },
     {
       "name": "dead.events",
       "vhost": "/",

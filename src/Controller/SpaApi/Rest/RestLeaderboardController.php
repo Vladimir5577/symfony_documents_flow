@@ -21,6 +21,7 @@ final class RestLeaderboardController extends AbstractController
     private const DEFAULT_GAME = 'zuma';
     private const BLOCK_BLAST = 'block-blast';
     private const SINGULARITY = 'singularity';
+    private const BASTION = 'bastion';
 
     public function __construct(private readonly EntityManagerInterface $em)
     {
@@ -32,7 +33,7 @@ final class RestLeaderboardController extends AbstractController
         $game = $this->resolveGame($request->query->getString('game'));
 
         $result = ['items' => $this->topItems($game)];
-        if ($game === 'backgammon' || $game === self::BLOCK_BLAST || $game === self::SINGULARITY) {
+        if ($game === 'backgammon' || $game === self::BLOCK_BLAST || $game === self::SINGULARITY || $game === self::BASTION) {
             $result['personal'] = $this->personalScore($user, $game);
         }
 
@@ -44,7 +45,7 @@ final class RestLeaderboardController extends AbstractController
     {
         $data = $request->toArray();
         $game = $this->resolveGame(isset($data['game']) && is_string($data['game']) ? $data['game'] : '');
-        if ($game === 'backgammon') {
+        if ($game === 'backgammon' || $game === self::BASTION) {
             return $this->json(['error' => 'rating_calculated_by_server'], Response::HTTP_BAD_REQUEST);
         }
         if ($game === 'tetris' || $game === self::BLOCK_BLAST || $game === self::SINGULARITY) {

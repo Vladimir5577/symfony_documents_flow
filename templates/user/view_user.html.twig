@@ -84,8 +84,32 @@
                                             </tr>
                                             <tr>
                                                 <th class="text-muted">Статус:</th>
-                                                <td><span class="badge bg-secondary badge-status-compact">{{ user.workerStatus ? user.workerStatus.getLabel() : '—' }}</span></td>
+                                                <td>
+                                                    {% if user.dismissed %}
+                                                        <span class="badge bg-danger">Уволен {{ user.dismissalDate|date('d.m.Y') }}</span>
+                                                    {% else %}
+                                                        <span class="badge bg-success">Работает</span>
+                                                    {% endif %}
+                                                </td>
                                             </tr>
+                                            <tr>
+                                                <th class="text-muted">Табельный номер:</th>
+                                                <td>{{ user.tabNumber ? user.tabNumber : '—' }}</td>
+                                            </tr>
+                                            <tr>
+                                                <th class="text-muted">Дата рождения:</th>
+                                                <td>{{ user.birthDay ? user.birthDay|date('d.m.Y') : '—' }}</td>
+                                            </tr>
+                                            <tr>
+                                                <th class="text-muted">Дата приёма:</th>
+                                                <td>{{ user.hiredAt ? user.hiredAt|date('d.m.Y') : '—' }}</td>
+                                            </tr>
+                                            {% if user.dismissalDate %}
+                                            <tr>
+                                                <th class="text-muted">Дата увольнения:</th>
+                                                <td class="text-danger fw-semibold">{{ user.dismissalDate|date('d.m.Y') }}</td>
+                                            </tr>
+                                            {% endif %}
                                             <tr>
                                                 <th class="text-muted">Организация:</th>
                                                 <td>{{ user.organization.name ?? '-' }}</td>
@@ -127,6 +151,24 @@
                                             <tr>
                                                 <th class="text-muted">Описание:</th>
                                                 <td>{{ user.description }}</td>
+                                            </tr>
+                                            {% endif %}
+                                            {% if user.onecPersonId %}
+                                            <tr>
+                                                <th class="text-muted">1С GUID (физлицо):</th>
+                                                <td><code class="small">{{ user.onecPersonId }}</code></td>
+                                            </tr>
+                                            {% endif %}
+                                            {% if user.onecEmployeeId %}
+                                            <tr>
+                                                <th class="text-muted">1С GUID (сотрудник):</th>
+                                                <td><code class="small">{{ user.onecEmployeeId }}</code></td>
+                                            </tr>
+                                            {% endif %}
+                                            {% if user.onecSyncedAt %}
+                                            <tr>
+                                                <th class="text-muted">Синхронизация 1С:</th>
+                                                <td>{{ user.onecSyncedAt|date('d.m.Y H:i') }}</td>
                                             </tr>
                                             {% endif %}
                                         </tbody>

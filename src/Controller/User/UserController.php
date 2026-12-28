@@ -205,9 +205,13 @@ final class UserController extends AbstractController
         $page = max(1, (int) $request->query->get('page', 1));
         $search = trim((string) $request->query->get('search', ''));
         $organizationId = $request->query->getInt('organization_id') ?: null;
-        $status = $request->query->get('status');
-        if ($status === '') {
-            $status = null;
+        $dismissed = (string) $request->query->get('dismissed', UserRepository::DISMISSED_FILTER_ALL);
+        if (!in_array($dismissed, [
+            UserRepository::DISMISSED_FILTER_ALL,
+            UserRepository::DISMISSED_FILTER_ACTIVE,
+            UserRepository::DISMISSED_FILTER_DISMISSED,
+        ], true)) {
+            $dismissed = UserRepository::DISMISSED_FILTER_ALL;
         }
         $limit = 10;
 
@@ -231,9 +235,7 @@ final class UserController extends AbstractController
             $selectedOrganization = $organizationRepository->find($organizationId);
         }
 
-        $pagination = $userRepository->findPaginated($page, $limit, $search, $organizationId, $status);
-
-        $statusChoices = WorkerStatus::getChoices();
+        $pagination = $userRepository->findPaginated($page, $limit, $search, $organizationId, null, $dismissed);
 
         return $this->render('user/all_users.html.twig', [
             'active_tab' => 'all_users',
@@ -243,8 +245,7 @@ final class UserController extends AbstractController
             'organizations' => $organizationsWithChildren,
             'selected_organization_id' => $organizationId,
             'selected_organization' => $selectedOrganization,
-            'status_choices' => $statusChoices,
-            'selected_status' => $status,
+            'selected_dismissed' => $dismissed,
             'pagination' => [
                 'current_page' => $pagination['page'],
                 'total_pages' => $pagination['totalPages'],
@@ -260,13 +261,17 @@ final class UserController extends AbstractController
         $page = max(1, (int) $request->query->get('page', 1));
         $search = trim((string) $request->query->get('search', ''));
         $organizationId = $request->query->getInt('organization_id') ?: null;
-        $status = $request->query->get('status');
-        if ($status === '') {
-            $status = null;
+        $dismissed = (string) $request->query->get('dismissed', UserRepository::DISMISSED_FILTER_ALL);
+        if (!in_array($dismissed, [
+            UserRepository::DISMISSED_FILTER_ALL,
+            UserRepository::DISMISSED_FILTER_ACTIVE,
+            UserRepository::DISMISSED_FILTER_DISMISSED,
+        ], true)) {
+            $dismissed = UserRepository::DISMISSED_FILTER_ALL;
         }
         $limit = 10;
 
-        $pagination = $userRepository->findPaginated($page, $limit, $search, $organizationId, $status);
+        $pagination = $userRepository->findPaginated($page, $limit, $search, $organizationId, null, $dismissed);
 
         $usersData = [];
         foreach ($pagination['users'] as $user) {
@@ -276,9 +281,9 @@ final class UserController extends AbstractController
                 'firstname' => $user->getFirstname() ?? '-',
                 'patronymic' => $user->getPatronymic() ?? '-',
                 'login' => $user->getLogin(),
-                'phone' => $user->getPhone() ?? '-',
                 'profession' => $user->getProfession() ?? '—',
-                'userEmployeeStatusLabel' => $user->getWorkerStatus()?->getLabel() ?? '—',
+                'isDismissed' => $user->isDismissed(),
+                'dismissalDate' => $user->getDismissalDate()?->format('d.m.Y'),
                 'viewUrl' => $this->generateUrl('app_view_user', ['id' => $user->getId(), 'page' => $page]),
             ];
         }

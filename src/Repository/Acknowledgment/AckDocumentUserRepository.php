@@ -148,7 +148,7 @@ class AckDocumentUserRepository extends ServiceEntityRepository
         }
 
         return (int) $this->getEntityManager()
-            ->createQuery('SELECT COUNT(u.id) FROM App\Entity\User\User u')
+            ->createQuery('SELECT COUNT(u.id) FROM App\Entity\User\User u WHERE u.dismissalDate IS NULL')
             ->getSingleScalarResult();
     }
 
@@ -185,8 +185,11 @@ class AckDocumentUserRepository extends ServiceEntityRepository
             ->setParameter('document', $document);
 
         // Для адресного документа аудитория — это сами строки назначения,
-        // для «всех» — весь текущий состав, поэтому join разный.
+        // для «всех» — весь текущий активный (не уволенный) состав, поэтому join разный.
         $joinType = $document->getAudience() === AckAudience::SELECTED ? 'innerJoin' : 'leftJoin';
+        if ($document->getAudience() !== AckAudience::SELECTED) {
+            $qb->andWhere('u.dismissalDate IS NULL');
+        }
         $qb->{$joinType}(
             AckDocumentUser::class,
             'adu',

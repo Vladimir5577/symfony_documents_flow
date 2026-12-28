@@ -75,7 +75,7 @@ final class ReferenceController extends AbstractController
      * к какому подразделению относится сотрудник, нельзя. Нужны люди из отдела —
      * кликните по отделу.
      *
-     * Уволенные отсекаются глобальным фильтром soft-delete.
+     * Уволенные отсекаются по dismissalDate IS NULL (удалённые — фильтром soft-delete).
      */
     #[Route('/users', name: 'spa_api_inventory_reference_users', methods: ['GET'])]
     public function users(Request $request): JsonResponse
@@ -97,6 +97,7 @@ final class ReferenceController extends AbstractController
             ->select('u.id, u.lastname, u.firstname, u.patronymic, u.login')
             ->addSelect('IDENTITY(u.organization) AS organizationId')
             ->andWhere('u.organization = :organizationId')
+            ->andWhere('u.dismissalDate IS NULL')
             ->setParameter('organizationId', $organizationId)
             ->orderBy('u.lastname', 'ASC')
             ->addOrderBy('u.firstname', 'ASC')
