@@ -366,10 +366,10 @@ Query-параметры:
 8. СВЯЗАННЫЕ ФАЙЛЫ
 --------------------------------------------------------------------------------
 
-  Контроллер : src/Controller/SpaApi/Analytics/HrAnalyticsController.php
-               методы reports() и reportsList()
-  Сервис     : src/Service/Analytics/HrReportTreeService.php
-               методы buildWeeks() и getAllReports()
+  Контроллер : src/Controller/SpaApi/Analytics/WeeklyReportsController.php
+               метод __invoke()
+  Сервис     : src/Service/Analytics/WeeklyReportTreeService.php
+               метод buildWeeks()
   Репозитории: src/Repository/Analytics/AnalyticsReportValueRepository.php
                (findReportsWithMetricTree — общий с финансовой аналитикой
                 и обращениями граждан, используется для дерева метрик)
