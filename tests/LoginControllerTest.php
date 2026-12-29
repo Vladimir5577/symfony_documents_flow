@@ -1,82 +1,56 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Tests;
 
 use App\Entity\User\User;
-use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
-class LoginControllerTest extends WebTestCase
+final class LoginControllerTest extends WebTestCase
 {
-    private KernelBrowser $client;
-
-    protected function setUp(): void
-    {
-        $this->client = static::createClient();
-        $container = static::getContainer();
-        $em = $container->get('doctrine.orm.entity_manager');
-        $userRepository = $em->getRepository(User::class);
-
-        // Remove any existing users from the test database
-        foreach ($userRepository->findAll() as $user) {
-            $em->remove($user);
-        }
-
-        $em->flush();
-
-        // Create a User fixture
-        /** @var UserPasswordHasherInterface $passwordHasher */
-        $passwordHasher = $container->get('security.user_password_hasher');
-
-        $user = (new User())->setEmail('email@example.com');
-        $user->setPassword($passwordHasher->hashPassword($user, 'password'));
-
-        $em->persist($user);
-        $em->flush();
-    }
-
     public function testLogin(): void
     {
-        // Denied - Can't login with invalid email address.
-        $this->client->request('GET', '/login');
-        self::assertResponseIsSuccessful();
+        $client = self::createClient();
+        $client->disableReboot();
+        $client->setServerParameter('HTTP_ORIGIN', 'http://localhost');
+        $container = self::getContainer();
+        $em = $container->get(EntityManagerInterface::class);
+        $connection = $em->getConnection();
+        $login = 'login-test-'.bin2hex(random_bytes(8));
+        $user = (new User())->setLogin($login)->setFirstname('Test')->setLastname('User');
+        $user->setPassword($container->get(UserPasswordHasherInterface::class)->hashPassword($user, 'password'));
 
-        $this->client->submitForm('Sign in', [
-            '_username' => 'doesNotExist@example.com',
-            '_password' => 'password',
-        ]);
+        $connection->beginTransaction();
+        try {
+            $em->persist($user);
+            $em->flush();
 
-        self::assertResponseRedirects('/login');
-        $this->client->followRedirect();
+            $client->request('GET', '/login');
+            self::assertResponseIsSuccessful();
+            foreach ([[$login.'-missing', 'password'], [$login, 'bad-password']] as [$username, $password]) {
+                $client->submitForm('Войти', ['_username' => $username, '_password' => $password]);
+                self::assertResponseRedirects('/login');
+                $client->followRedirect();
+                self::assertResponseIsSuccessful();
+                self::assertSelectorTextSame('.alert-danger', 'Неправильные логин или пароль');
+                self::assertNull($container->get('security.token_storage')->getToken()?->getUser());
+            }
 
-        // Ensure we do not reveal if the user exists or not.
-        self::assertSelectorTextContains('.alert-danger', 'Invalid credentials.');
-
-        // Denied - Can't login with invalid password.
-        $this->client->request('GET', '/login');
-        self::assertResponseIsSuccessful();
-
-        $this->client->submitForm('Sign in', [
-            '_username' => 'email@example.com',
-            '_password' => 'bad-password',
-        ]);
-
-        self::assertResponseRedirects('/login');
-        $this->client->followRedirect();
-
-        // Ensure we do not reveal the user exists but the password is wrong.
-        self::assertSelectorTextContains('.alert-danger', 'Invalid credentials.');
-
-        // Success - Login with valid credentials is allowed.
-        $this->client->submitForm('Sign in', [
-            '_username' => 'email@example.com',
-            '_password' => 'password',
-        ]);
-
-        self::assertResponseRedirects('/');
-        $this->client->followRedirect();
-
-        self::assertSelectorNotExists('.alert-danger');
+            $client->submitForm('Войти', ['_username' => $login, '_password' => 'password']);
+            self::assertResponseRedirects('/');
+            $client->followRedirect();
+            self::assertResponseRedirects('/login');
+            $client->followRedirect();
+            self::assertResponseRedirects('/dashboard');
+            $client->followRedirect();
+            self::assertResponseIsSuccessful();
+            self::assertSame($login, $container->get('security.token_storage')->getToken()->getUserIdentifier());
+            self::assertSelectorNotExists('.alert-danger');
+        } finally {
+            $connection->rollBack();
+        }
     }
 }
