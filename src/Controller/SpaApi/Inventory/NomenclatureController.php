@@ -58,7 +58,7 @@ final class NomenclatureController extends AbstractController
 
         if ($request->query->has('page')) {
             $page = max(1, $request->query->getInt('page', 1));
-            $pageSize = max(1, min(100, $request->query->getInt('page_size', 20)));
+            $limit = max(1, min(100, $request->query->getInt('page_size', 20)));
             $sort = (string) $request->query->get('sort', 'createdAt');
             $direction = strtoupper((string) $request->query->get('direction', 'DESC')) === 'ASC'
                 ? 'ASC'
@@ -66,51 +66,42 @@ final class NomenclatureController extends AbstractController
             $pagination = $this->nomenclatureRepository->findPaginated(
                 $search,
                 $page,
-                $pageSize,
+                $limit,
                 $sort,
                 $direction,
             );
-
-            $counts = $this->isGranted('ROLE_INVENTORY_ADMIN')
-                ? $this->itemRepository->countGroupedByNomenclature()
-                : [];
-
-            return $this->json([
-                'nomenclature' => array_map(
-                    fn (Nomenclature $nomenclature): array => $this->format(
-                        $nomenclature,
-                        $counts[(int) $nomenclature->getId()] ?? null,
-                    ),
-                    $pagination['items'],
-                ),
-                'pagination' => [
-                    'current_page' => $pagination['page'],
-                    'total_pages' => $pagination['totalPages'],
-                    'total_items' => $pagination['total'],
-                    'items_per_page' => $pagination['limit'],
-                ],
-            ]);
+            $items = $pagination['items'];
+        } else {
+            $limit = $request->query->has('limit')
+                ? max(1, min(100, $request->query->getInt('limit')))
+                : null;
+            $items = $this->nomenclatureRepository->findAllOrdered($search, $limit);
         }
 
-        // Потолок обязателен, когда его просят: без него подобранный limit=100000
-        // вернул бы весь справочник в обход пагинации экрана.
-        $limit = $request->query->has('limit')
-            ? max(1, min(100, $request->query->getInt('limit')))
-            : null;
+        $counts = [];
+        if ($items !== [] && $this->isGranted('ROLE_INVENTORY_ADMIN')) {
+            $ids = $limit !== null
+                ? array_map(static fn (Nomenclature $item): int => $item->getId(), $items)
+                : null;
+            $counts = $this->itemRepository->countGroupedByNomenclature($ids);
+        }
 
-        $counts = $this->isGranted('ROLE_INVENTORY_ADMIN')
-            ? $this->itemRepository->countGroupedByNomenclature()
-            : [];
-
-        return $this->json([
+        $result = [
             'nomenclature' => array_map(
-                fn (Nomenclature $nomenclature): array => $this->format(
-                    $nomenclature,
-                    $counts[(int) $nomenclature->getId()] ?? null,
-                ),
-                $this->nomenclatureRepository->findAllOrdered($search, $limit),
+                fn (Nomenclature $item): array => $this->format($item, $counts[$item->getId()] ?? null),
+                $items,
             ),
-        ]);
+        ];
+        if (isset($pagination)) {
+            $result['pagination'] = [
+                'current_page' => $pagination['page'],
+                'total_pages' => $pagination['totalPages'],
+                'total_items' => $pagination['total'],
+                'items_per_page' => $pagination['limit'],
+            ];
+        }
+
+        return $this->json($result);
     }
 
     #[Route('', name: 'spa_api_inventory_nomenclature_create', methods: ['POST'])]

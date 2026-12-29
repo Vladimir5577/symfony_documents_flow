@@ -89,6 +89,16 @@ final class DocumentIncomingController extends AbstractController
         ]);
     }
 
+    #[Route('/incoming/count', name: 'spa_api_documents_flow_incoming_count', methods: ['GET'])]
+    public function count(#[CurrentUser] ?User $user): JsonResponse
+    {
+        if (!$user instanceof User) {
+            throw $this->createAccessDeniedException();
+        }
+
+        return $this->json(['total' => $this->recipientRepository->countNewIncomingForUser($user)]);
+    }
+
     #[Route('/incoming/{id}', name: 'spa_api_documents_flow_incoming_view', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function view(int $id, #[CurrentUser] ?User $user): JsonResponse
     {
