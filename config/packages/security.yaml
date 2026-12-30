@@ -9,7 +9,6 @@ security:
         app_user_provider:
             entity:
                 class: App\Entity\User\User
-                property: login
 
     firewalls:
         dev:

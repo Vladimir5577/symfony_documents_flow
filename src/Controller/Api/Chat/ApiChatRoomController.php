@@ -161,8 +161,8 @@ final class ApiChatRoomController extends AbstractController
             return $this->json(['error' => 'department_id is required'], 400);
         }
 
-        $department = $this->em->getRepository(\App\Entity\Organization\Department::class)->find($departmentId);
-        if (!$department) {
+        $department = $this->em->getRepository(\App\Entity\Organization\Organization::class)->find($departmentId);
+        if (!$department || !$department->isDepartment()) {
             return $this->json(['error' => 'Department not found'], 404);
         }
 

@@ -2,7 +2,7 @@
 
 namespace App\Entity\User;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Enum\User\WorkerStatus;
 use App\Repository\User\UserRepository;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -37,9 +37,9 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     private ?int $id = null;
 
     // organization (может быть Organization, Filial или Department)
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
+    #[ORM\ManyToOne(targetEntity: Organization::class)]
     #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: true, onDelete: 'RESTRICT')]
-    private ?AbstractOrganization $organization = null;
+    private ?Organization $organization = null;
 
 
     // 1) lastname
@@ -522,12 +522,12 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this;
     }
 
-    public function getOrganization(): ?AbstractOrganization
+    public function getOrganization(): ?Organization
     {
         return $this->organization;
     }
 
-    public function setOrganization(?AbstractOrganization $organization): static
+    public function setOrganization(?Organization $organization): static
     {
         $this->organization = $organization;
 

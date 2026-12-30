@@ -2,10 +2,6 @@
 
 namespace App\Controller\Organization;
 
-use App\Entity\Organization\AbstractOrganization;
-use App\Entity\Organization\AbstractOrganizationWithDetails;
-use App\Entity\Organization\Department;
-use App\Entity\Organization\Filial;
 use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Organization\OrganizationType;
@@ -27,7 +23,7 @@ final class OrganizationController extends AbstractController
     #[Route('/view_organization/{id}', name: 'view_organization', requirements: ['id' => '\d+'])]
     public function viewOrganization(int $id, Request $request, EntityManagerInterface $em, UserRepository $userRepository): Response
     {
-        $unitRepo = $em->getRepository(AbstractOrganization::class);
+        $unitRepo = $em->getRepository(Organization::class);
         $organization = $unitRepo->createQueryBuilder('o')
             ->leftJoin('o.childOrganizations', 'co')
             ->addSelect('co')
@@ -55,9 +51,7 @@ final class OrganizationController extends AbstractController
             }
         }
 
-        $organizationType = $organization instanceof Filial
-            ? OrganizationType::FILIAL
-            : ($organization instanceof Department ? OrganizationType::DEPARTMENT : OrganizationType::ORGANIZATION);
+        $organizationType = $organization->getType();
 
         return $this->render('organization/view_organization.html.twig', [
             'active_tab' => 'view_organization',
@@ -72,7 +66,7 @@ final class OrganizationController extends AbstractController
     #[Route('/organization/{id}/requisites.txt', name: 'organization_download_requisites', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function downloadRequisites(int $id, EntityManagerInterface $em): Response
     {
-        $organization = $em->getRepository(AbstractOrganization::class)->find($id);
+        $organization = $em->getRepository(Organization::class)->find($id);
         if (!$organization) {
             throw $this->createNotFoundException('Организация не найдена');
         }
@@ -95,7 +89,7 @@ final class OrganizationController extends AbstractController
             $lines[] = 'Описание: ' . $organization->getDescription();
         }
 
-        if ($organization instanceof AbstractOrganizationWithDetails) {
+        if ($organization->hasDetails()) {
             $lines[] = '';
             $lines[] = str_repeat('—', 40);
             $lines[] = 'ИНН: ' . ($organization->getInn() ?? '');
@@ -360,11 +354,7 @@ final class OrganizationController extends AbstractController
         }
 
         // Создаём сущность по типу
-        $organization = match ($organizationType) {
-            OrganizationType::FILIAL => new Filial(),
-            OrganizationType::DEPARTMENT => new Department(),
-            OrganizationType::ORGANIZATION => new Organization(),
-        };
+        $organization = new Organization($organizationType);
 
         $organization->setName(trim((string) ($formData['name'] ?? '')));
         $organization->setFullName(trim((string) ($formData['full_name'] ?? '')));
@@ -386,7 +376,7 @@ final class OrganizationController extends AbstractController
 
         if ($parentId > 0) {
             $parentOrg = $parentOrg ?? $organizationRepository->find($parentId);
-            if ($parentOrg instanceof AbstractOrganization) {
+            if ($parentOrg instanceof Organization) {
                 $organization->setParent($parentOrg);
             }
         }

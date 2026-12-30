@@ -2,9 +2,6 @@
 
 namespace App\DataFixtures;
 
-use App\Entity\Organization\AbstractOrganization;
-use App\Entity\Organization\Department;
-use App\Entity\Organization\Filial;
 use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\User\UserRole;
@@ -89,8 +86,8 @@ class UserFixtures extends Fixture implements FixtureGroupInterface, DependentFi
         // Филиалы: 1 директор + 2 работника на каждый
         $this->log('Филиалы (1 директор + 2 работника на каждый):');
         $filialIndex = 1;
-        while ($this->hasReference('filial_' . $filialIndex, Filial::class)) {
-            $filial = $this->getReference('filial_' . $filialIndex, Filial::class);
+        while ($this->hasReference('filial_' . $filialIndex, Organization::class)) {
+            $filial = $this->getReference('filial_' . $filialIndex, Organization::class);
             $prefix = 'filial' . $filialIndex;
             $director = $this->createUnitUser($filial, $prefix . '_director', 'ROLE_MANAGER', null);
             $director->setWorkWithDocuments(true);
@@ -113,8 +110,8 @@ class UserFixtures extends Fixture implements FixtureGroupInterface, DependentFi
         $deptIndex = 1;
         $deptInChunk = 0;
         $totalDeptUsers = 0;
-        while ($this->hasReference('department_' . $deptIndex, Department::class)) {
-            $department = $this->getReference('department_' . $deptIndex, Department::class);
+        while ($this->hasReference('department_' . $deptIndex, Organization::class)) {
+            $department = $this->getReference('department_' . $deptIndex, Organization::class);
             $count = random_int(self::WORKERS_PER_DEPARTMENT_MIN, self::WORKERS_PER_DEPARTMENT_MAX);
             $totalDeptUsers += $count;
             $prefix = 'dept' . $deptIndex;
@@ -151,7 +148,7 @@ class UserFixtures extends Fixture implements FixtureGroupInterface, DependentFi
         echo $message . \PHP_EOL;
     }
 
-    private function createUnitUser(AbstractOrganization $unit, string $login, string $roleName, ?User $boss): User
+    private function createUnitUser(Organization $unit, string $login, string $roleName, ?User $boss): User
     {
         $user = new User();
         $user->setLogin($login);

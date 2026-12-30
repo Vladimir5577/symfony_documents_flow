@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity\Inventory;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Repository\Inventory\UpdRepository;
 use Doctrine\DBAL\Types\Types;
@@ -53,9 +53,9 @@ class Upd
     #[ORM\Column(length: 255, nullable: true)]
     private ?string $supplier = null;
 
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
+    #[ORM\ManyToOne(targetEntity: Organization::class)]
     #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: false, onDelete: 'RESTRICT')]
-    private AbstractOrganization $organization;
+    private Organization $organization;
 
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'created_by_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
@@ -106,12 +106,12 @@ class Upd
         return $this;
     }
 
-    public function getOrganization(): AbstractOrganization
+    public function getOrganization(): Organization
     {
         return $this->organization;
     }
 
-    public function setOrganization(AbstractOrganization $organization): static
+    public function setOrganization(Organization $organization): static
     {
         $this->organization = $organization;
 

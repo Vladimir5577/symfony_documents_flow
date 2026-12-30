@@ -2,7 +2,7 @@
 
 namespace App\Entity\Document;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Document\DocumentStatus;
 use App\Repository\Document\DocumentRepository;
@@ -22,10 +22,10 @@ class Document
     #[ORM\Column]
     private ?int $id = null;
 
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
+    #[ORM\ManyToOne(targetEntity: Organization::class)]
     #[ORM\JoinColumn(name: 'organization_creator_id', referencedColumnName: 'id', nullable: false, onDelete: 'RESTRICT')]
     #[Assert\NotNull(message: 'Организация-создатель обязательна для заполнения.')]
-    private AbstractOrganization $organizationCreator;
+    private Organization $organizationCreator;
 
     #[ORM\Column(length: 255)]
     #[Assert\NotBlank(message: 'Название документа обязательно для заполнения.')]
@@ -256,12 +256,12 @@ class Document
         return $this;
     }
 
-    public function getOrganizationCreator(): AbstractOrganization
+    public function getOrganizationCreator(): Organization
     {
         return $this->organizationCreator;
     }
 
-    public function setOrganizationCreator(AbstractOrganization $organizationCreator): static
+    public function setOrganizationCreator(Organization $organizationCreator): static
     {
         $this->organizationCreator = $organizationCreator;
 

@@ -2,19 +2,18 @@
 
 namespace App\Repository\Organization;
 
-use App\Entity\Organization\AbstractOrganization;
 use App\Entity\Organization\Organization;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
- * @extends ServiceEntityRepository<AbstractOrganization>
+ * @extends ServiceEntityRepository<Organization>
  */
 class OrganizationRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
     {
-        parent::__construct($registry, AbstractOrganization::class);
+        parent::__construct($registry, Organization::class);
     }
 
     /**
@@ -22,9 +21,9 @@ class OrganizationRepository extends ServiceEntityRepository
      * Используется для валидации уникальности с учетом soft delete
      *
      * @param array<string, mixed> $criteria Массив критериев (ключ 'fullName' содержит полное название)
-     * @param AbstractOrganization|null $excludeOrganization Организация, которую нужно исключить из проверки (для редактирования)
+     * @param Organization|null $excludeOrganization Организация, которую нужно исключить из проверки (для редактирования)
      */
-    public function findOneByFullName(array $criteria, ?AbstractOrganization $excludeOrganization = null): ?AbstractOrganization
+    public function findOneByFullName(array $criteria, ?Organization $excludeOrganization = null): ?Organization
     {
         $fullName = $criteria['fullName'] ?? null;
         if ($fullName === null) {
@@ -84,9 +83,9 @@ class OrganizationRepository extends ServiceEntityRepository
      * Загрузить организацию со всеми дочерними организациями (рекурсивно, до 5 уровней)
      *
      * @param int $organizationId ID организации
-     * @return AbstractOrganization|null
+     * @return Organization|null
      */
-    public function findWithChildren(int $organizationId): ?AbstractOrganization
+    public function findWithChildren(int $organizationId): ?Organization
     {
         return $this->createQueryBuilder('o')
             ->leftJoin('o.childOrganizations', 'co1')->addSelect('co1')
@@ -156,7 +155,7 @@ class OrganizationRepository extends ServiceEntityRepository
     public function deleteById(int $id): bool
     {
         $organization = $this->find($id);
-        if (!$organization instanceof AbstractOrganization) {
+        if (!$organization instanceof Organization) {
             return false;
         }
 
@@ -189,7 +188,7 @@ class OrganizationRepository extends ServiceEntityRepository
         return $ids;
     }
 
-    private function collectIds(AbstractOrganization $org, array &$ids): void
+    private function collectIds(Organization $org, array &$ids): void
     {
         $ids[] = $org->getId();
         foreach ($org->getChildOrganizations() as $child) {

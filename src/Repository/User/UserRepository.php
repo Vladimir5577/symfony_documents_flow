@@ -2,12 +2,13 @@
 
 namespace App\Repository\User;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\User\WorkerStatus;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Bridge\Doctrine\Security\User\UserLoaderInterface;
 use Symfony\Component\Security\Core\Exception\UnsupportedUserException;
 use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\PasswordUpgraderInterface;
@@ -15,7 +16,7 @@ use Symfony\Component\Security\Core\User\PasswordUpgraderInterface;
 /**
  * @extends ServiceEntityRepository<User>
  */
-class UserRepository extends ServiceEntityRepository implements PasswordUpgraderInterface
+class UserRepository extends ServiceEntityRepository implements PasswordUpgraderInterface, UserLoaderInterface
 {
     public const string DISMISSED_FILTER_ACTIVE = 'active';
     public const string DISMISSED_FILTER_DISMISSED = 'dismissed';
@@ -146,7 +147,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
      *
      * @return User[]
      */
-    public function findWorkWithDocumentsByOrganization(AbstractOrganization $organization): array
+    public function findWorkWithDocumentsByOrganization(Organization $organization): array
     {
         return $this->createQueryBuilder('u')
             ->where('u.organization = :org')
@@ -205,7 +206,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
      *
      * @return User[]
      */
-    public function findByOrganization(AbstractOrganization $organization): array
+    public function findByOrganization(Organization $organization): array
     {
         return $this->createQueryBuilder('u')
             ->leftJoin('u.userRoles', 'ur')->addSelect('ur')
@@ -224,7 +225,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
      *
      * @return User[]
      */
-    public function findByRoleName(string $roleName, ?AbstractOrganization $organization = null): array
+    public function findByRoleName(string $roleName, ?Organization $organization = null): array
     {
         $qb = $this->createQueryBuilder('u')
             ->join('u.userRoles', 'ur')

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity\Inventory;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Inventory\ItemStatus;
 use App\Repository\Inventory\NomenclatureItemRepository;
@@ -79,9 +79,9 @@ class NomenclatureItem
      * InventoryScope сверяет организацию через IN, а NULL не совпадает ни с чем.
      * Это то же «неразобранное», что и вид без категории.
      */
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
+    #[ORM\ManyToOne(targetEntity: Organization::class)]
     #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: true, onDelete: 'RESTRICT')]
-    private ?AbstractOrganization $organization = null;
+    private ?Organization $organization = null;
 
     /**
      * null — штука не выдана никому, лежит на складе.
@@ -188,12 +188,12 @@ class NomenclatureItem
         return $this;
     }
 
-    public function getOrganization(): ?AbstractOrganization
+    public function getOrganization(): ?Organization
     {
         return $this->organization;
     }
 
-    public function setOrganization(?AbstractOrganization $organization): static
+    public function setOrganization(?Organization $organization): static
     {
         $this->organization = $organization;
 

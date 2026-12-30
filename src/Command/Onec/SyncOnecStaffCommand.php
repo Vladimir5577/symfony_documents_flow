@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace App\Command\Onec;
 
-use App\Entity\Organization\AbstractOrganization;
-use App\Entity\Organization\Department;
 use App\Entity\Organization\Organization;
 use App\Entity\User\User;
+use App\Enum\Organization\OrganizationType;
 use App\Enum\User\WorkerStatus;
 use App\Service\Onec\OnecStaffSnapshotService;
 use App\Service\User\LoginGeneratorService;
@@ -128,7 +127,7 @@ final class SyncOnecStaffCommand extends Command
 
             // 1. Синхронизация организаций по onec_guid
             $orgResult = $this->syncOrganizations($snapshot['employees'], $now, $dryRun, $skipOrgs);
-            /** @var array<string, AbstractOrganization> $orgByGuid */
+            /** @var array<string, Organization> $orgByGuid */
             $orgByGuid = $orgResult['orgByGuid'];
 
             if (!$dryRun && !$skipOrgs) {
@@ -207,17 +206,17 @@ final class SyncOnecStaffCommand extends Command
     /**
      * @param list<array<string, mixed>> $employees
      * @return array{
-     *     orgByGuid: array<string, AbstractOrganization>,
+     *     orgByGuid: array<string, Organization>,
      *     stats: array<string, int>,
      *     details: list<array{0: string, 1: string, 2: string, 3: string}>
      * }
      */
     private function syncOrganizations(array $employees, \DateTimeImmutable $now, bool $dryRun, bool $skipOrgs): array
     {
-        /** @var list<AbstractOrganization> $allDbOrgs */
-        $allDbOrgs = $this->entityManager->getRepository(AbstractOrganization::class)->findAll();
+        /** @var list<Organization> $allDbOrgs */
+        $allDbOrgs = $this->entityManager->getRepository(Organization::class)->findAll();
 
-        /** @var array<string, AbstractOrganization> $orgByGuid */
+        /** @var array<string, Organization> $orgByGuid */
         $orgByGuid = [];
         foreach ($allDbOrgs as $org) {
             $guid = $org->getOnecGuid();
@@ -329,7 +328,7 @@ final class SyncOnecStaffCommand extends Command
                 continue;
             }
 
-            $newDept = new Department();
+            $newDept = new Organization(OrganizationType::DEPARTMENT);
             $newDept->setName($deptInfo['name']);
             $newDept->setParent($parentOrg);
             $newDept->setOnecGuid($deptInfo['id']);
@@ -348,7 +347,7 @@ final class SyncOnecStaffCommand extends Command
 
     /**
      * @param list<array<string, mixed>> $employees
-     * @param array<string, AbstractOrganization> $orgByGuid
+     * @param array<string, Organization> $orgByGuid
      * @return array{
      *     stats: array<string, int>,
      *     updatedDetails: list<array{0: string, 1: string, 2: string}>,
@@ -552,7 +551,7 @@ final class SyncOnecStaffCommand extends Command
      * Обновляет поля существующего пользователя. Возвращает список описаний реальных изменений.
      *
      * @param array<string, mixed> $record
-     * @param array<string, AbstractOrganization> $orgByGuid
+     * @param array<string, Organization> $orgByGuid
      * @param array<string, int> $stats
      * @return list<string>
      */
@@ -663,7 +662,7 @@ final class SyncOnecStaffCommand extends Command
      */
     private function createNewUserFromRecord(
         array $record,
-        AbstractOrganization $organization,
+        Organization $organization,
         array &$usedLogins,
         \DateTimeImmutable $now,
     ): User {
@@ -723,9 +722,9 @@ final class SyncOnecStaffCommand extends Command
 
     /**
      * @param array<string, mixed> $record
-     * @param array<string, AbstractOrganization> $orgByGuid
+     * @param array<string, Organization> $orgByGuid
      */
-    private function resolveOrganization(array $record, array $orgByGuid): ?AbstractOrganization
+    private function resolveOrganization(array $record, array $orgByGuid): ?Organization
     {
         $deptId = trim((string) ($record['department']['id'] ?? ''));
         if ($deptId !== '') {

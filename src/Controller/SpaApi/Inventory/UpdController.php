@@ -7,7 +7,7 @@ namespace App\Controller\SpaApi\Inventory;
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Inventory\Upd;
 use App\Entity\Inventory\UpdFile;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Repository\Inventory\NomenclatureItemRepository;
 use App\Repository\Inventory\UpdFileRepository;
@@ -121,7 +121,7 @@ final class UpdController extends AbstractController
         }
 
         $organization = $this->organizationRepository->find($organizationId);
-        if (!$organization instanceof AbstractOrganization) {
+        if (!$organization instanceof Organization) {
             return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }
 

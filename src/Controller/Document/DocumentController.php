@@ -7,7 +7,7 @@ use App\Entity\Document\Document;
 use App\Entity\Document\DocumentHistory;
 use App\Entity\Document\DocumentUserRecipient;
 use App\Entity\Document\File;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Document\DocumentRecipientRole;
 use App\Enum\Document\DocumentStatus;
@@ -376,7 +376,7 @@ final class DocumentController extends AbstractController
             return new JsonResponse(['error' => 'Unauthorized'], JsonResponse::HTTP_UNAUTHORIZED);
         }
 
-        $organization = $entityManager->find(AbstractOrganization::class, $id);
+        $organization = $entityManager->find(Organization::class, $id);
         if (!$organization) {
             return new JsonResponse(['error' => 'Organization not found'], JsonResponse::HTTP_NOT_FOUND);
         }
@@ -1445,7 +1445,7 @@ final class DocumentController extends AbstractController
         return [$executorRecipients, $recipientRecipients];
     }
 
-    private function buildOrganizationPath(?AbstractOrganization $organization): string
+    private function buildOrganizationPath(?Organization $organization): string
     {
         if ($organization === null) {
             return '—';

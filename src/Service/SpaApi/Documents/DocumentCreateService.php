@@ -7,7 +7,7 @@ namespace App\Service\SpaApi\Documents;
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Document\Document;
 use App\Entity\Document\DocumentType;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Document\DocumentStatus;
 use App\Repository\Document\DocumentTypeRepository;
@@ -110,7 +110,7 @@ final class DocumentCreateService
     /**
      * @param array{organizationId?: int|null} $payload
      */
-    private function resolveOrganization(array $payload, User $currentUser): AbstractOrganization
+    private function resolveOrganization(array $payload, User $currentUser): Organization
     {
         if ($this->documentAccessService->isAdmin()) {
             $organizationId = (int) ($payload['organizationId'] ?? 0);
@@ -118,7 +118,7 @@ final class DocumentCreateService
                 throw new BadRequestHttpException(SpaApiError::ORGANIZATION_REQUIRED);
             }
             $organization = $this->organizationRepository->find($organizationId);
-            if (!$organization instanceof AbstractOrganization) {
+            if (!$organization instanceof Organization) {
                 throw new NotFoundHttpException(SpaApiError::ORGANIZATION_NOT_FOUND);
             }
 

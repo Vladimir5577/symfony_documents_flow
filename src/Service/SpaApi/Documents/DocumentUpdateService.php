@@ -6,7 +6,7 @@ namespace App\Service\SpaApi\Documents;
 
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Document\Document;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Document\DocumentStatus;
 use App\Repository\Organization\OrganizationRepository;
@@ -54,7 +54,7 @@ final class DocumentUpdateService
         }
 
         $organization = $this->organizationRepository->find($organizationId);
-        if (!$organization instanceof AbstractOrganization) {
+        if (!$organization instanceof Organization) {
             throw new NotFoundHttpException(SpaApiError::ORGANIZATION_NOT_FOUND);
         }
 

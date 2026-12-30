@@ -11,9 +11,7 @@ use App\Entity\Document\DocumentCommentFile;
 use App\Entity\Document\File;
 use App\Entity\Document\DocumentType;
 use App\Entity\Document\DocumentUserRecipient;
-use App\Entity\Organization\AbstractOrganization;
-use App\Entity\Organization\Department;
-use App\Entity\Organization\Filial;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Document\DocumentRecipientRole;
 use App\Enum\Document\DocumentStatus;
@@ -43,7 +41,7 @@ final class DocumentApiPresenter
         ];
     }
 
-    public function presentOrganizationBrief(?AbstractOrganization $organization): ?array
+    public function presentOrganizationBrief(?Organization $organization): ?array
     {
         if ($organization === null) {
             return null;
@@ -59,29 +57,16 @@ final class DocumentApiPresenter
     /**
      * @return array{id: int|null, name: string, type: string, children: list<array<string, mixed>>}
      */
-    public function presentOrganizationTreeNode(AbstractOrganization $organization): array
+    public function presentOrganizationTreeNode(Organization $organization): array
     {
         return [
             'id' => $organization->getId(),
             'name' => $organization->getName(),
-            'type' => $this->resolveOrganizationType($organization)->value,
+            'type' => $organization->getType()->value,
             'children' => $organization->getChildOrganizations()
-                ->map(fn (AbstractOrganization $child) => $this->presentOrganizationTreeNode($child))
+                ->map(fn (Organization $child) => $this->presentOrganizationTreeNode($child))
                 ->getValues(),
         ];
-    }
-
-    private function resolveOrganizationType(AbstractOrganization $organization): OrganizationType
-    {
-        if ($organization instanceof Filial) {
-            return OrganizationType::FILIAL;
-        }
-
-        if ($organization instanceof Department) {
-            return OrganizationType::DEPARTMENT;
-        }
-
-        return OrganizationType::ORGANIZATION;
     }
 
     public function presentDocumentListItem(Document $document): array
@@ -189,7 +174,7 @@ final class DocumentApiPresenter
         return $fullName !== '' ? $fullName : (string) $user->getLogin();
     }
 
-    public function buildOrganizationPath(?AbstractOrganization $organization): string
+    public function buildOrganizationPath(?Organization $organization): string
     {
         if ($organization === null) {
             return '—';

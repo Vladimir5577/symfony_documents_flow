@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Controller\SpaApi\Organization;
 
 use App\Controller\SpaApi\SpaApiError;
-use App\Entity\Organization\AbstractOrganization;
-use App\Entity\Organization\Department;
-use App\Entity\Organization\Filial;
+use App\Entity\Organization\Organization;
 use App\Enum\Organization\OrganizationType;
 use App\Repository\Organization\OrganizationRepository;
 use App\Repository\User\UserRepository;
@@ -38,7 +36,7 @@ final class OrganizationController extends AbstractController
 
         return $this->json([
             'organizations' => array_map(
-                fn (AbstractOrganization $organization) => [
+                fn (Organization $organization) => [
                     'id' => $organization->getId(),
                     'name' => $organization->getName(),
                     'fullName' => $organization->getFullName(),
@@ -61,7 +59,7 @@ final class OrganizationController extends AbstractController
     #[Route('/{id}', name: 'spa_api_organization_view', requirements: ['id' => '\d+'], methods: ['GET'])]
     public function view(int $id): JsonResponse
     {
-        $organization = $this->em->getRepository(AbstractOrganization::class)
+        $organization = $this->em->getRepository(Organization::class)
             ->createQueryBuilder('o')
             ->leftJoin('o.childOrganizations', 'co')->addSelect('co')
             ->leftJoin('co.childOrganizations', 'co2')->addSelect('co2')
@@ -71,17 +69,15 @@ final class OrganizationController extends AbstractController
             ->getQuery()
             ->getOneOrNullResult();
 
-        if (!$organization instanceof AbstractOrganization) {
+        if (!$organization instanceof Organization) {
             return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], 404);
         }
 
-        $organizationType = $organization instanceof Filial
-            ? OrganizationType::FILIAL
-            : ($organization instanceof Department ? OrganizationType::DEPARTMENT : OrganizationType::ORGANIZATION);
+        $organizationType = $organization->getType();
 
         $users = $this->userRepository->findByOrganization($organization);
 
-        $serializeOrg = static fn (AbstractOrganization $org): array => [
+        $serializeOrg = static fn (Organization $org): array => [
             'id' => $org->getId(),
             'name' => $org->getName(),
             'fullName' => $org->getFullName(),
@@ -118,10 +114,10 @@ final class OrganizationController extends AbstractController
                 'updatedAt' => $organization->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
                 'parent' => $parent !== null ? $serializeOrg($parent) : null,
                 'childOrganizations' => $organization->getChildOrganizations()->map(
-                    static fn (AbstractOrganization $child): array => [
+                    static fn (Organization $child): array => [
                         ...$serializeOrg($child),
                         'childOrganizations' => $child->getChildOrganizations()->map(
-                            static fn (AbstractOrganization $grandchild): array => [
+                            static fn (Organization $grandchild): array => [
                                 ...$serializeOrg($grandchild),
                                 'childOrganizations' => $grandchild->getChildOrganizations()
                                     ->map($serializeOrg)

@@ -7,7 +7,7 @@ namespace App\Controller\SpaApi\Inventory;
 use App\Controller\SpaApi\SpaApiError;
 use App\Entity\Inventory\InventoryAccess;
 use App\Entity\Inventory\ItemCategory;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\Role;
 use App\Entity\User\User;
 use App\Enum\User\UserRole;
@@ -90,7 +90,7 @@ final class AccessController extends AbstractController
         }
 
         $organization = $this->organizationRepository->find($organizationId);
-        if (!$organization instanceof AbstractOrganization) {
+        if (!$organization instanceof Organization) {
             return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }
 

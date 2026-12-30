@@ -2,9 +2,9 @@
 
 namespace App\Command;
 
-use App\Entity\Organization\Department;
 use App\Entity\Organization\Organization;
 use App\Entity\User\User;
+use App\Enum\Organization\OrganizationType;
 use App\Enum\User\WorkerStatus;
 use App\Service\User\LoginGeneratorService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -72,7 +72,7 @@ class ImportWorkersFromExcelCommand extends Command
                 continue;
             }
             if (!is_numeric($value)) {
-                $department = new Department();
+                $department = new Organization(OrganizationType::DEPARTMENT);
                 $department->setName($value);
                 $department->setParent($organization);
                 $this->entityManager->persist($department);

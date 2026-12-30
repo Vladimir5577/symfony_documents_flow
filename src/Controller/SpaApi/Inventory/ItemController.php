@@ -9,7 +9,7 @@ use App\Entity\Inventory\Nomenclature;
 use App\Entity\Inventory\NomenclatureHistory;
 use App\Entity\Inventory\NomenclatureItem;
 use App\Entity\Inventory\Upd;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Inventory\ItemStatus;
 use App\Repository\Inventory\NomenclatureHistoryRepository;
@@ -125,7 +125,7 @@ final class ItemController extends AbstractController
         $organizationId = (int) ($payload['organizationId'] ?? 0);
         if ($organizationId > 0) {
             $organization = $this->organizationRepository->find($organizationId);
-            if (!$organization instanceof AbstractOrganization) {
+            if (!$organization instanceof Organization) {
                 return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], Response::HTTP_NOT_FOUND);
             }
         }
@@ -451,7 +451,7 @@ final class ItemController extends AbstractController
         }
 
         $target = $this->organizationRepository->find((int) ($payload['organizationId'] ?? 0));
-        if (!$target instanceof AbstractOrganization) {
+        if (!$target instanceof Organization) {
             return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }
 
@@ -646,7 +646,7 @@ final class ItemController extends AbstractController
      * Операции над позицией разрешены админу её организации. Позиция без организации
      * ничьей зоне не принадлежит, поэтому ей распоряжается только главный администратор.
      */
-    private function isSourceAdmin(?AbstractOrganization $organization): bool
+    private function isSourceAdmin(?Organization $organization): bool
     {
         $scope = $this->accessResolver->resolveCurrent();
 
@@ -662,7 +662,7 @@ final class ItemController extends AbstractController
      * иначе учёт по департаментам разваливается молча. У позиции без организации
      * сверять не с чем — ограничение снимается вместе с самой организацией.
      */
-    private function isAssignable(User $assignee, ?AbstractOrganization $organization): bool
+    private function isAssignable(User $assignee, ?Organization $organization): bool
     {
         if ($organization === null) {
             return true;
@@ -680,7 +680,7 @@ final class ItemController extends AbstractController
      *
      * @return array{0: Upd|null, 1: JsonResponse|null}
      */
-    private function resolveUpdFor(int $updId, ?AbstractOrganization $itemOrganization): array
+    private function resolveUpdFor(int $updId, ?Organization $itemOrganization): array
     {
         $upd = $this->updRepository->find($updId);
         if (!$upd instanceof Upd) {
@@ -708,7 +708,7 @@ final class ItemController extends AbstractController
      * Входит ли организация в поддерево корневой. Тем же правилом проверяются
      * владелец при назначении и позиция при привязке к документу.
      */
-    private function isInSubtree(AbstractOrganization $root, ?AbstractOrganization $candidate): bool
+    private function isInSubtree(Organization $root, ?Organization $candidate): bool
     {
         if ($candidate === null) {
             return false;

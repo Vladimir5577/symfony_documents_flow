@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Controller\SpaApi\DocumentsFlow;
 
 use App\Controller\SpaApi\SpaApiError;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Repository\User\UserRepository;
 use App\Service\SpaApi\Documents\DocumentApiPresenter;
@@ -34,7 +34,7 @@ final class DocumentUsersController extends AbstractController
             throw $this->createAccessDeniedException();
         }
 
-        $organization = $this->entityManager->find(AbstractOrganization::class, $id);
+        $organization = $this->entityManager->find(Organization::class, $id);
         if ($organization === null) {
             return $this->json(['error' => SpaApiError::ORGANIZATION_NOT_FOUND], Response::HTTP_NOT_FOUND);
         }

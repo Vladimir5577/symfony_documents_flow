@@ -2,7 +2,6 @@
 
 namespace App\Controller\Api\Chat;
 
-use App\Entity\Organization\Department;
 use App\Repository\User\UserRepository;
 use App\Service\User\UserAvatarUrlGenerator;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -31,7 +30,7 @@ final class ApiChatUserController extends AbstractController
         $departmentName = null;
         $organizationName = null;
 
-        if ($org instanceof Department) {
+        if ($org?->isDepartment()) {
             $departmentName = $org->getName();
             $organizationName = $org->getRootOrganization()->getName();
         } elseif ($org) {

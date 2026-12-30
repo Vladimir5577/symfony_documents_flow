@@ -4,7 +4,7 @@ namespace App\Service\Chat;
 
 use App\Entity\Chat\ChatParticipant;
 use App\Entity\Chat\ChatRoom;
-use App\Entity\Organization\Department;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Chat\ChatRoomType;
 use App\Repository\Chat\ChatParticipantRepository;
@@ -61,7 +61,7 @@ class ChatRoomService
         return $room;
     }
 
-    public function createDepartmentRoom(User $creator, Department $dept): ChatRoom
+    public function createDepartmentRoom(User $creator, Organization $dept): ChatRoom
     {
         $room = new ChatRoom();
         $room->setType(ChatRoomType::DEPARTMENT);

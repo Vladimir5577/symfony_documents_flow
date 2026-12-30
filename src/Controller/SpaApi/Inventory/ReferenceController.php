@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Controller\SpaApi\Inventory;
 
 use App\Controller\SpaApi\SpaApiError;
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Repository\Organization\OrganizationRepository;
 use App\Repository\User\UserRepository;
 use App\Service\Inventory\InventoryAccessResolver;
@@ -49,12 +49,12 @@ final class ReferenceController extends AbstractController
 
         usort(
             $organizations,
-            static fn (AbstractOrganization $a, AbstractOrganization $b): int => strcmp($a->getName(), $b->getName()),
+            static fn (Organization $a, Organization $b): int => strcmp($a->getName(), $b->getName()),
         );
 
         return $this->json([
             'organizations' => array_map(
-                static fn (AbstractOrganization $organization): array => [
+                static fn (Organization $organization): array => [
                     'id' => $organization->getId(),
                     'name' => $organization->getName(),
                     'fullName' => $organization->getFullName(),

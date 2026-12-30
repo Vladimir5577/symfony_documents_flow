@@ -2,7 +2,7 @@
 
 namespace App\Entity\Chat;
 
-use App\Entity\Organization\Department;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\Chat\ChatRoomType;
 use App\Repository\Chat\ChatRoomRepository;
@@ -28,7 +28,7 @@ class ChatRoom
 
     #[ORM\OneToOne]
     #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: true)]
-    private ?Department $organization = null;
+    private ?Organization $organization = null;
 
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'created_by_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
@@ -55,12 +55,12 @@ class ChatRoom
         return $this;
     }
 
-    public function getOrganization(): ?Department
+    public function getOrganization(): ?Organization
     {
         return $this->organization;
     }
 
-    public function setOrganization(?Department $organization): static
+    public function setOrganization(?Organization $organization): static
     {
         $this->organization = $organization;
 

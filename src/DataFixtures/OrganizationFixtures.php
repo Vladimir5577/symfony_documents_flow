@@ -2,10 +2,8 @@
 
 namespace App\DataFixtures;
 
-use App\Entity\Organization\AbstractOrganizationWithDetails;
-use App\Entity\Organization\Department;
-use App\Entity\Organization\Filial;
 use App\Entity\Organization\Organization;
+use App\Enum\Organization\OrganizationType;
 use App\Enum\Organization\TaxType;
 use Doctrine\Bundle\FixturesBundle\Fixture;
 use Doctrine\Persistence\ObjectManager;
@@ -96,7 +94,7 @@ class OrganizationFixtures extends Fixture
             $orgName = $organizationsData[$orgIndex]['name'];
             for ($f = 0; $f < self::FILIALS_PER_ORGANIZATION; $f++) {
                 $suffix = $filialSuffixes[$f];
-                $filial = new Filial();
+                $filial = new Organization(OrganizationType::FILIAL);
                 $filial->setName($orgName . ' — Филиал «' . $suffix . '»');
                 $filial->setFullName($organizationsData[$orgIndex]['full_name'] . ' — Филиал «' . $suffix . '»');
                 $filial->setDescription('Филиал организации');
@@ -114,7 +112,7 @@ class OrganizationFixtures extends Fixture
                 $deptCount = random_int(self::DEPARTMENTS_PER_FILIAL_MIN, self::DEPARTMENTS_PER_FILIAL_MAX);
                 for ($d = 0; $d < $deptCount; $d++) {
                     $name = self::DEPARTMENT_NAMES[$d % count(self::DEPARTMENT_NAMES)];
-                    $department = new Department();
+                    $department = new Organization(OrganizationType::DEPARTMENT);
                     $department->setName($name);
                     $department->setFullName($name);
                     $department->setParent($filial);
@@ -132,7 +130,7 @@ class OrganizationFixtures extends Fixture
     /**
      * Заполняет реквизиты и банковские данные организации/филиала из массива (ключи: inn, kpp, ogrn, registration_date, registration_organ, bank_name, bik, bank_account, tax_type).
      */
-    private function setRekvizity(AbstractOrganizationWithDetails $org, array $data): void
+    private function setRekvizity(Organization $org, array $data): void
     {
         $org->setInn($data['inn'] ?? null);
         $org->setKpp($data['kpp'] ?? null);

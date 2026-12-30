@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity\Inventory;
 
-use App\Entity\Organization\AbstractOrganization;
+use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Repository\Inventory\InventoryAccessRepository;
 use Doctrine\DBAL\Types\Types;
@@ -48,9 +48,9 @@ class InventoryAccess
     #[ORM\JoinColumn(name: 'user_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')]
     private User $user;
 
-    #[ORM\ManyToOne(targetEntity: AbstractOrganization::class)]
+    #[ORM\ManyToOne(targetEntity: Organization::class)]
     #[ORM\JoinColumn(name: 'organization_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')]
-    private AbstractOrganization $organization;
+    private Organization $organization;
 
     #[ORM\ManyToOne(targetEntity: ItemCategory::class)]
     #[ORM\JoinColumn(name: 'category_id', referencedColumnName: 'id', nullable: true, onDelete: 'RESTRICT')]
@@ -84,12 +84,12 @@ class InventoryAccess
         return $this;
     }
 
-    public function getOrganization(): AbstractOrganization
+    public function getOrganization(): Organization
     {
         return $this->organization;
     }
 
-    public function setOrganization(AbstractOrganization $organization): static
+    public function setOrganization(Organization $organization): static
     {
         $this->organization = $organization;
 
