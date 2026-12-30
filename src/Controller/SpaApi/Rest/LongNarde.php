@@ -13,50 +13,60 @@ final class LongNarde
         $points[12] = -15;
 
         return [
-            'points' => $points, 'off' => [0, 0], 'turn' => $first ?? random_int(0, 1),
-            'dice' => [], 'rolled' => [], 'headUsed' => 0, 'headLimit' => 1,
-            'first' => [true, true], 'winner' => null, 'reason' => null, 'pointsWon' => null,
+            'points' => $points,
+            'off' => [0, 0],
+            'turn' => $first ?? random_int(0, 1),
+            'dice' => [],
+            'rolled' => [],
+            'headUsed' => 0,
+            'headLimit' => 1,
+            'first' => [true, true],
+            'winner' => null,
+            'reason' => null,
+            'pointsWon' => null,
             'lastMoves' => [],
+            'botRolled' => [],
+            'botMoves' => [],
         ];
     }
 
     public static function roll(array $state, ?array $dice = null): array
     {
         $dice ??= [random_int(1, 6), random_int(1, 6)];
-        $double = $dice[0] === $dice[1];
+        $isDouble = $dice[0] === $dice[1];
         $state['rolled'] = $dice;
-        $state['dice'] = $double ? array_fill(0, 4, $dice[0]) : $dice;
-        $state['headLimit'] = $state['first'][$state['turn']] && $double && in_array($dice[0], [3, 4, 6], true) ? 2 : 1;
+        $state['dice'] = $isDouble ? array_fill(0, 4, $dice[0]) : $dice;
+        $state['headLimit'] = $state['first'][$state['turn']] && $isDouble && in_array($dice[0], [3, 4, 6], true) ? 2 : 1;
         $state['lastMoves'] = [];
 
         return self::advanceIfBlocked($state);
     }
 
-    /** @return list<array{from:int,to:int,die:int}> */
     public static function legalMoves(array $state): array
     {
-        $best = 0;
-        $bestDie = 0;
-        $result = [];
-        foreach (self::candidates($state) as $move) {
-            $length = 1 + self::maxDice(self::apply($state, $move));
-            $die = $length === 1 ? $move['die'] : 0;
-            if ([$length, $die] > [$best, $bestDie]) {
-                [$best, $bestDie] = [$length, $die];
-                $result = [];
+        $memoCache = [];
+        $bestSequenceLength = 0;
+        $bestSingleDie = 0;
+        $validMoves = [];
+        foreach (self::candidates($state) as $candidateMove) {
+            $sequenceLength = 1 + self::maxDice(self::apply($state, $candidateMove), $memoCache);
+            $singleDieTiebreak = $sequenceLength === 1 ? $candidateMove['die'] : 0;
+            if ([$sequenceLength, $singleDieTiebreak] > [$bestSequenceLength, $bestSingleDie]) {
+                [$bestSequenceLength, $bestSingleDie] = [$sequenceLength, $singleDieTiebreak];
+                $validMoves = [];
             }
-            if ([$length, $die] === [$best, $bestDie]) {
-                $result[] = $move;
+            if ([$sequenceLength, $singleDieTiebreak] === [$bestSequenceLength, $bestSingleDie]) {
+                $validMoves[] = $candidateMove;
             }
         }
 
-        return $result;
+        return $validMoves;
     }
 
-    public static function move(array $state, array $move): array
+    public static function move(array $state, array $selectedMove): array
     {
-        $state = self::apply($state, $move);
-        $state['lastMoves'][] = $move;
+        $state = self::apply($state, $selectedMove);
+        $state['lastMoves'][] = $selectedMove;
         $side = $state['turn'];
         if ($state['off'][$side] === 15) {
             $state['winner'] = $side;
@@ -77,36 +87,92 @@ final class LongNarde
         }
 
         $state = self::roll($state);
+        $botRolled = $state['rolled'];
+        $botMoves = [];
+
         while ($state['turn'] === 1 && $state['winner'] === null) {
-            $bestMove = null;
-            $bestValue = -INF;
-            foreach (self::legalMoves($state) as $move) {
-                $value = self::evaluate(self::apply($state, $move));
-                if ($value > $bestValue) {
-                    $bestValue = $value;
-                    $bestMove = $move;
+            $legalOptions = self::legalMoves($state);
+            if ($legalOptions === []) {
+                break;
+            }
+            $bestMove = $legalOptions[0];
+            $bestScore = -INF;
+            foreach ($legalOptions as $optionMove) {
+                $nextState = self::apply($state, $optionMove);
+                $optionScore = self::searchBotTurnValue($nextState, 1);
+                if ($optionScore > $bestScore) {
+                    $bestScore = $optionScore;
+                    $bestMove = $optionMove;
                 }
             }
+            $botMoves[] = $bestMove;
             $state = self::move($state, $bestMove);
         }
+
+        $state['botRolled'] = $botRolled;
+        $state['botMoves'] = $botMoves;
 
         return $state;
     }
 
-    private static function evaluate(array $state): float
+    private static function searchBotTurnValue(array $state, int $depthRemaining): float
     {
-        $value = 28 * $state['off'][1];
-        $run = 0;
-        for ($progress = 0; $progress < 24; ++$progress) {
-            $count = -$state['points'][($progress + 12) % 24];
-            $run = $count > 0 ? $run + 1 : 0;
-            if ($count > 0) {
-                $value += $count * $progress + min(5, $run) * ($progress < 18 ? 1.8 : 0.5);
-                $value -= max(0, $count - 3) * ($progress === 0 ? 2.0 : 0.6);
+        if ($state['off'][1] === 15) {
+            return 10000.0;
+        }
+        if ($depthRemaining <= 0 || $state['dice'] === []) {
+            return self::evaluate($state);
+        }
+
+        $candidates = self::candidates($state);
+        if ($candidates === []) {
+            return self::evaluate($state);
+        }
+
+        $bestValue = -INF;
+        foreach ($candidates as $nextMove) {
+            $value = self::searchBotTurnValue(self::apply($state, $nextMove), $depthRemaining - 1);
+            if ($value > $bestValue) {
+                $bestValue = $value;
             }
         }
 
-        return $value;
+        return $bestValue;
+    }
+
+    private static function evaluate(array $state): float
+    {
+        $score = 34.0 * $state['off'][1];
+        $consecutiveRun = 0;
+        $lowestOccupiedProgress = 24;
+
+        for ($progress = 0; $progress < 24; ++$progress) {
+            $boardIndex = ($progress + 12) % 24;
+            $botCount = -$state['points'][$boardIndex];
+            if ($botCount > 0 && $progress < $lowestOccupiedProgress) {
+                $lowestOccupiedProgress = $progress;
+            }
+            $consecutiveRun = $botCount > 0 ? $consecutiveRun + 1 : 0;
+            if ($botCount > 0) {
+                $score += $botCount * $progress * 1.05;
+                $score += min(5, $consecutiveRun) * ($progress < 18 ? 2.4 : 0.7);
+                $score -= max(0, $botCount - 3) * ($progress === 0 ? 2.4 : ($progress >= 22 ? 1.4 : 0.65));
+
+                for ($lookback = 1; $lookback <= 6; ++$lookback) {
+                    $behindBoardIndex = ($boardIndex - $lookback + 24) % 24;
+                    $humanBehindCount = $state['points'][$behindBoardIndex];
+                    if ($humanBehindCount > 0 && $behindBoardIndex < 12) {
+                        $score += min(3, $humanBehindCount) * 0.45;
+                    }
+                }
+            }
+        }
+
+        if ($lowestOccupiedProgress >= 18) {
+            $score += 14.0;
+        }
+
+        return $score;
     }
 
     private static function advanceIfBlocked(array $state): array
@@ -121,18 +187,31 @@ final class LongNarde
         return $state;
     }
 
-    private static function maxDice(array $state): int
+    private static function maxDice(array $state, array &$memoCache): int
     {
-        $best = 0;
-        $limit = count($state['dice']);
-        foreach (self::candidates($state) as $move) {
-            $best = max($best, 1 + self::maxDice(self::apply($state, $move)));
-            if ($best === $limit) {
+        if ($state['dice'] === []) {
+            return 0;
+        }
+
+        $remainingDice = $state['dice'];
+        sort($remainingDice, SORT_NUMERIC);
+        $cacheKey = implode(',', $state['points']) . '|' . $state['headUsed'] . '|' . implode(',', $remainingDice);
+        if (isset($memoCache[$cacheKey])) {
+            return $memoCache[$cacheKey];
+        }
+
+        $bestCount = 0;
+        $diceLimit = count($state['dice']);
+        foreach (self::candidates($state) as $candidateMove) {
+            $bestCount = max($bestCount, 1 + self::maxDice(self::apply($state, $candidateMove), $memoCache));
+            if ($bestCount === $diceLimit) {
                 break;
             }
         }
 
-        return $best;
+        $memoCache[$cacheKey] = $bestCount;
+
+        return $bestCount;
     }
 
     private static function candidates(array $state): array
@@ -145,42 +224,42 @@ final class LongNarde
         $head = $side * 12;
         $sign = 1 - 2 * $side;
         $points = $state['points'];
-        $own = [];
+        $occupiedOwnProgress = [];
         for ($progress = 0; $progress < 24; ++$progress) {
             if ($sign * $points[($head + $progress) % 24] > 0) {
-                $own[] = $progress;
+                $occupiedOwnProgress[] = $progress;
             }
         }
 
-        $moves = [];
-        foreach (array_unique($state['dice']) as $die) {
-            foreach ($own as $progress) {
+        $candidateMoves = [];
+        foreach (array_unique($state['dice']) as $dieValue) {
+            foreach ($occupiedOwnProgress as $progress) {
                 if ($progress === 0 && $state['headUsed'] >= $state['headLimit']) {
                     continue;
                 }
-                $from = ($head + $progress) % 24;
-                $destination = $progress + $die;
-                if ($destination >= 24) {
-                    if ($own[0] >= 18 && ($destination === 24 || $progress === $own[0])) {
-                        $moves[] = ['from' => $from, 'to' => -1, 'die' => $die];
+                $fromPoint = ($head + $progress) % 24;
+                $destinationProgress = $progress + $dieValue;
+                if ($destinationProgress >= 24) {
+                    if ($occupiedOwnProgress[0] >= 18 && ($destinationProgress === 24 || $progress === $occupiedOwnProgress[0])) {
+                        $candidateMoves[] = ['from' => $fromPoint, 'to' => -1, 'die' => $dieValue];
                     }
                     continue;
                 }
-                $to = ($head + $destination) % 24;
-                if ($sign * $points[$to] < 0) {
+                $toPoint = ($head + $destinationProgress) % 24;
+                if ($sign * $points[$toPoint] < 0) {
                     continue;
                 }
-                if ($points[$to] === 0 && self::trapsAll($state, $from, $to, $sign)) {
+                if ($points[$toPoint] === 0 && self::trapsAll($state, $fromPoint, $toPoint, $sign)) {
                     continue;
                 }
-                $moves[] = ['from' => $from, 'to' => $to, 'die' => $die];
+                $candidateMoves[] = ['from' => $fromPoint, 'to' => $toPoint, 'die' => $dieValue];
             }
         }
 
-        return $moves;
+        return $candidateMoves;
     }
 
-    private static function trapsAll(array $state, int $from, int $to, int $sign): bool
+    private static function trapsAll(array $state, int $fromPoint, int $toPoint, int $sign): bool
     {
         $opponent = 1 - $state['turn'];
         if ($state['off'][$opponent] > 0) {
@@ -188,17 +267,16 @@ final class LongNarde
         }
 
         $points = $state['points'];
-        $points[$from] -= $sign;
-        $points[$to] += $sign;
-        $run = 0;
-        // Scan from the opponent's home back toward their head.
+        $points[$fromPoint] -= $sign;
+        $points[$toPoint] += $sign;
+        $consecutiveOwnPoints = 0;
         for ($progress = 23; $progress >= 0; --$progress) {
-            $count = $sign * $points[($opponent * 12 + $progress) % 24];
-            if ($count < 0) {
+            $pointCheckers = $sign * $points[($opponent * 12 + $progress) % 24];
+            if ($pointCheckers < 0) {
                 return false;
             }
-            $run = $count > 0 ? $run + 1 : 0;
-            if ($run === 6) {
+            $consecutiveOwnPoints = $pointCheckers > 0 ? $consecutiveOwnPoints + 1 : 0;
+            if ($consecutiveOwnPoints === 6) {
                 return true;
             }
         }
@@ -206,20 +284,23 @@ final class LongNarde
         return false;
     }
 
-    private static function apply(array $state, array $move): array
+    private static function apply(array $state, array $selectedMove): array
     {
         $side = $state['turn'];
         $sign = 1 - 2 * $side;
-        $state['points'][$move['from']] -= $sign;
-        if ($move['to'] === -1) {
+        $state['points'][$selectedMove['from']] -= $sign;
+        if ($selectedMove['to'] === -1) {
             ++$state['off'][$side];
         } else {
-            $state['points'][$move['to']] += $sign;
+            $state['points'][$selectedMove['to']] += $sign;
         }
-        if ($move['from'] === $side * 12) {
+        if ($selectedMove['from'] === $side * 12) {
             ++$state['headUsed'];
         }
-        array_splice($state['dice'], array_search($move['die'], $state['dice'], true), 1);
+        $dieIndex = array_search($selectedMove['die'], $state['dice'], true);
+        if ($dieIndex !== false) {
+            array_splice($state['dice'], (int) $dieIndex, 1);
+        }
 
         return $state;
     }
