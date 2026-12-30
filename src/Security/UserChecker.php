@@ -12,7 +12,7 @@ use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
  * Запрещает аутентификацию и продление сессии/токенов уволенным сотрудникам
- * (dismissal_date IS NOT NULL), не требуя установки soft-delete (deleted_at).
+ * (dismissal_date IS NOT NULL).
  */
 final class UserChecker implements UserCheckerInterface
 {

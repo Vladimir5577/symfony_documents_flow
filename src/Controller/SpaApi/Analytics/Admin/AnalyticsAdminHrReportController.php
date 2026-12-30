@@ -302,7 +302,6 @@ final class AnalyticsAdminHrReportController extends AbstractAdminWeeklyReportCo
                 t.root_name
             FROM "user" u
             LEFT JOIN org_tree t ON t.id = u.organization_id
-            WHERE u.deleted_at IS NULL
         SQL;
 
         /** @var list<array{hired_at: ?string, dismissal_date: ?string, root_name: ?string}> $rows */

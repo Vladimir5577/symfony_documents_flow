@@ -750,8 +750,17 @@ final class UserController extends AbstractController
             return $this->redirectToRoute('app_view_user', ['id' => $id]);
         }
 
-        if (!$userRepository->softDelete($id)) {
+        $result = $userRepository->hardDelete($id);
+        if (!empty($result['notFound'])) {
             throw $this->createNotFoundException('Пользователь не найден');
+        }
+        if (!$result['deleted']) {
+            $reasons = implode(', ', $result['blockers'] ?? ['связанные данные']);
+            $this->addFlash('error', sprintf(
+                'Нельзя удалить пользователя: %s. Вместо удаления оформите увольнение.',
+                $reasons,
+            ));
+            return $this->redirectToRoute('app_view_user', ['id' => $id]);
         }
 
         $this->addFlash('success', 'Пользователь удалён.');

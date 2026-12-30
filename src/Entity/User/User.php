@@ -22,7 +22,6 @@ use Symfony\Component\Validator\Constraints as Assert;
 #[ORM\Index(name: 'idx_user_onec_employee_id', columns: ['onec_employee_id'])]
 #[ORM\Index(name: 'idx_user_tab_number', columns: ['tab_number'])]
 #[ORM\Index(name: 'idx_user_dismissal_date', columns: ['dismissal_date'])]
-#[Gedmo\SoftDeleteable(fieldName: 'deletedAt', timeAware: false, hardDelete: false)]
 #[UniqueEntity(
     fields: ['login'],
     message: 'Пользователь с таким логином уже существует.',
@@ -163,10 +162,6 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[ORM\Column(name: 'updated_at', type: Types::DATETIME_IMMUTABLE)]
     #[Gedmo\Timestampable]
     private ?\DateTimeImmutable $updatedAt = null;
-
-    // 12) deleted_at (soft delete)
-    #[ORM\Column(name: 'deleted_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
-    private ?\DateTimeImmutable $deletedAt = null;
 
     #[ORM\Column(name: 'last_seen_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
     private ?\DateTimeImmutable $lastSeenAt = null;
@@ -571,18 +566,6 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this;
     }
 
-    public function getDeletedAt(): ?\DateTimeImmutable
-    {
-        return $this->deletedAt;
-    }
-
-    public function setDeletedAt(?\DateTimeImmutable $deletedAt): static
-    {
-        $this->deletedAt = $deletedAt;
-
-        return $this;
-    }
-
     public function getLastSeenAt(): ?\DateTimeImmutable
     {
         return $this->lastSeenAt;
@@ -593,11 +576,6 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         $this->lastSeenAt = $lastSeenAt;
 
         return $this;
-    }
-
-    public function isDeleted(): bool
-    {
-        return $this->deletedAt !== null;
     }
 
     public function getUpdatedBy(): ?self

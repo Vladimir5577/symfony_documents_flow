@@ -27,7 +27,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *   2. Пользователи:
  *      - для существующих (найдены по onec_person_id): обновляет ФИО, даты рождения/приёма/увольнения,
  *        табельный номер, onec_employee_id, должность и отдел (для активных). При повторном приёме
- *        очищает dismissal_date. Поле deleted_at и локальные поля (login, password, email, phone,
+ *        очищает dismissal_date. Локальные поля (login, password, email, phone,
  *        boss, workerStatus, roles, workWithDocuments, avatarName) НЕ трогает.
  *      - для новых активных сотрудников из 1С (не archived, есть hireDate, нет dismissalDate):
  *        создаёт User через Doctrine (генерирует уникальный login, ставит стандартный пароль,
@@ -116,23 +116,16 @@ final class SyncOnecStaffCommand extends Command
             $io->note('Режим --no-create-users: новые сотрудники создаваться не будут.');
         }
 
-        $filters = $this->entityManager->getFilters();
-        $softDeleteWasEnabled = $filters->isEnabled('softdeleteable');
-        if ($softDeleteWasEnabled) {
-            $filters->disable('softdeleteable');
+        $now = new \DateTimeImmutable();
+
+        // 1. Синхронизация организаций по onec_guid
+        $orgResult = $this->syncOrganizations($snapshot['employees'], $now, $dryRun, $skipOrgs);
+        /** @var array<string, Organization> $orgByGuid */
+        $orgByGuid = $orgResult['orgByGuid'];
+
+        if (!$dryRun && !$skipOrgs) {
+            $this->entityManager->flush();
         }
-
-        try {
-            $now = new \DateTimeImmutable();
-
-            // 1. Синхронизация организаций по onec_guid
-            $orgResult = $this->syncOrganizations($snapshot['employees'], $now, $dryRun, $skipOrgs);
-            /** @var array<string, Organization> $orgByGuid */
-            $orgByGuid = $orgResult['orgByGuid'];
-
-            if (!$dryRun && !$skipOrgs) {
-                $this->entityManager->flush();
-            }
 
             // 2. Синхронизация пользователей по onec_person_id
             $userResult = $this->syncUsers($snapshot['employees'], $orgByGuid, $now, $dryRun, $noCreateUsers);
@@ -164,7 +157,6 @@ final class SyncOnecStaffCommand extends Command
                 ['Новых сотрудников — пропущено (без отдела/филиала в 1С)' => $userResult['stats']['users_skipped_no_org']],
                 ['Новых сотрудников — пропущено (--no-create-users)' => $userResult['stats']['users_skipped_no_create']],
                 ['Уволенных/архивных вне портала — пропущено' => $userResult['stats']['users_skipped_inactive']],
-                ['Удалённых (soft-deleted) в БД — пропущено' => $userResult['stats']['users_skipped_deleted']],
             );
 
             $showLimit = $output->isVerbose() ? PHP_INT_MAX : 25;
@@ -189,18 +181,13 @@ final class SyncOnecStaffCommand extends Command
                 $io->table(['Логин', 'ФИО', 'Отдел', 'Должность', 'Таб. №'], array_slice($userResult['createdDetails'], 0, $showLimit));
             }
 
-            if ($dryRun) {
-                $io->warning('DRY-RUN завершён. Изменения в БД НЕ сохранены.');
-            } else {
-                $io->success('Синхронизация с 1С:ЗУП успешно завершена.');
-            }
-
-            return Command::SUCCESS;
-        } finally {
-            if ($softDeleteWasEnabled && !$filters->isEnabled('softdeleteable')) {
-                $filters->enable('softdeleteable');
-            }
+        if ($dryRun) {
+            $io->warning('DRY-RUN завершён. Изменения в БД НЕ сохранены.');
+        } else {
+            $io->success('Синхронизация с 1С:ЗУП успешно завершена.');
         }
+
+        return Command::SUCCESS;
     }
 
     /**
@@ -272,9 +259,6 @@ final class SyncOnecStaffCommand extends Command
         foreach ($activeBranches as $branchKey => $branchInfo) {
             $existing = $orgByGuid[$branchKey] ?? null;
             if ($existing !== null) {
-                if ($existing->getDeletedAt() !== null) {
-                    continue;
-                }
                 if ($existing->getFullName() !== $branchInfo['name']) {
                     $oldName = (string) $existing->getFullName();
                     $existing->setFullName($branchInfo['name']);
@@ -302,15 +286,12 @@ final class SyncOnecStaffCommand extends Command
         // 2. Отделы (department -> Department под своим филиалом)
         foreach ($activeDepts as $deptKey => $deptInfo) {
             $parentOrg = $orgByGuid[$deptInfo['branchKey']] ?? null;
-            if ($parentOrg === null || $parentOrg->getDeletedAt() !== null) {
+            if ($parentOrg === null) {
                 continue;
             }
 
             $existing = $orgByGuid[$deptKey] ?? null;
             if ($existing !== null) {
-                if ($existing->getDeletedAt() !== null) {
-                    continue;
-                }
                 $changes = [];
                 if ($existing->getName() !== $deptInfo['name']) {
                     $changes[] = sprintf('название: %s -> %s', (string) $existing->getName(), $deptInfo['name']);
@@ -403,7 +384,6 @@ final class SyncOnecStaffCommand extends Command
             'users_skipped_no_org' => 0,
             'users_skipped_no_create' => 0,
             'users_skipped_inactive' => 0,
-            'users_skipped_deleted' => 0,
         ];
         $updatedDetails = [];
         $createdDetails = [];
@@ -420,11 +400,6 @@ final class SyncOnecStaffCommand extends Command
 
             // --- Случай 1: Пользователь уже привязан в БД ---
             if ($existingUser !== null) {
-                if ($existingUser->getDeletedAt() !== null) {
-                    $stats['users_skipped_deleted']++;
-                    continue;
-                }
-
                 $changes = $this->applyUpdatesToExistingUser($existingUser, $best, $isActive, $orgByGuid, $now, $stats);
                 if ($changes === []) {
                     $stats['users_unchanged']++;
@@ -729,7 +704,7 @@ final class SyncOnecStaffCommand extends Command
         $deptId = trim((string) ($record['department']['id'] ?? ''));
         if ($deptId !== '') {
             $dept = $orgByGuid[strtolower($deptId)] ?? null;
-            if ($dept !== null && $dept->getDeletedAt() === null) {
+            if ($dept !== null) {
                 return $dept;
             }
         }
@@ -737,7 +712,7 @@ final class SyncOnecStaffCommand extends Command
         $branchId = trim((string) ($record['branch']['id'] ?? ''));
         if ($branchId !== '') {
             $branch = $orgByGuid[strtolower($branchId)] ?? null;
-            if ($branch !== null && $branch->getDeletedAt() === null) {
+            if ($branch !== null) {
                 return $branch;
             }
         }

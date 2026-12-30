@@ -6,6 +6,7 @@ use App\Entity\Organization\Organization;
 use App\Entity\User\User;
 use App\Enum\User\WorkerStatus;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bridge\Doctrine\Security\User\UserLoaderInterface;
@@ -242,66 +243,144 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
     }
 
     /**
-     * Soft delete: обнуляет ссылки на пользователя у подчинённых, затем устанавливает deleted_at.
-     * onDelete: SET NULL не срабатывает при soft delete (нет реального DELETE в БД).
+     * Проверяет, есть ли причины, запрещающие физическое удаление пользователя.
      *
-     * @return bool true если пользователь удалён, false если не найден или уже удалён
+     * Одного ON DELETE RESTRICT недостаточно: часть таблиц имеет CASCADE/SET NULL,
+     * а микросервисы (Закупки, Канбан) хранят user_id в отдельных БД. Поэтому
+     * физически удалять можно только «пустые» учётки без ссылок, без входов и без 1С.
+     *
+     * @return list<string> Человекочитаемый список причин (пусто = можно удалять)
      */
-    public function softDelete(int $id): bool
+    public function findDeletionBlockers(User $user): array
     {
-        $user = $this->find($id);
-        if (!$user || $user->isDeleted()) {
-            return false;
+        $id = $user->getId();
+        if ($id === null) {
+            return [];
         }
 
-        $em = $this->getEntityManager();
+        $blockers = [];
 
-        $filters = $em->getFilters();
-        $softDeleteableEnabled = $filters->isEnabled('softdeleteable');
-        if ($softDeleteableEnabled) {
-            $filters->disable('softdeleteable');
+        if ($user->getOnecPersonId() !== null && $user->getOnecPersonId() !== '') {
+            $blockers[] = 'синхронизирован с 1С';
+        }
+        if ($user->getLastSeenAt() !== null) {
+            $blockers[] = 'уже входил на портал';
         }
 
-        // Обнулить boss_id, created_by_id, updated_by_id у ссылающихся пользователей
-        $this->createQueryBuilder('u')
-            ->update()
-            ->set('u.boss', ':null')
-            ->where('u.boss = :user')
-            ->setParameter('null', null)
-            ->setParameter('user', $user)
-            ->getQuery()
-            ->execute();
+        $conn = $this->getEntityManager()->getConnection();
+        $row = $conn->fetchAssociative(
+            <<<'SQL'
+                SELECT
+                    (
+                        EXISTS (SELECT 1 FROM document WHERE created_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM document_user_recipient WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM document_comment WHERE author_id = :id)
+                        OR EXISTS (SELECT 1 FROM document_comment_file WHERE author_id = :id)
+                        OR EXISTS (SELECT 1 FROM document_history WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM document_file_signature WHERE user_id = :id)
+                    ) AS has_documents,
+                    (
+                        EXISTS (SELECT 1 FROM inventory_nomenclature_item WHERE user_id = :id OR created_by_id = :id OR updated_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM inventory_nomenclature_history WHERE old_assigned_to_id = :id OR new_assigned_to_id = :id OR changed_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM inventory_upd WHERE created_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM inventory_upd_file WHERE uploaded_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM inventory_access WHERE user_id = :id OR created_by_id = :id)
+                    ) AS has_inventory,
+                    (
+                        EXISTS (SELECT 1 FROM post WHERE author_id = :id)
+                        OR EXISTS (SELECT 1 FROM post_user_comment WHERE user_id = :id)
+                    ) AS has_posts,
+                    (
+                        EXISTS (SELECT 1 FROM ack_document WHERE author_id = :id)
+                        OR EXISTS (SELECT 1 FROM ack_document_user WHERE user_id = :id)
+                    ) AS has_ack,
+                    (
+                        EXISTS (SELECT 1 FROM analytics_reports WHERE created_by = :id OR approved_by = :id)
+                        OR EXISTS (SELECT 1 FROM analytics_report_values WHERE created_by = :id)
+                    ) AS has_analytics,
+                    (
+                        EXISTS (SELECT 1 FROM file_group WHERE owner_id = :id)
+                        OR EXISTS (SELECT 1 FROM file_group_file WHERE uploaded_by_id = :id)
+                        OR EXISTS (SELECT 1 FROM file_group_member WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM file_group_uploader WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM file_group_file_writer WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM file_user WHERE user_id = :id)
+                        OR EXISTS (SELECT 1 FROM user_folder_file WHERE user_id = :id)
+                    ) AS has_files,
+                    EXISTS (
+                        SELECT 1 FROM "user"
+                        WHERE id != :id AND (boss_id = :id OR created_by_id = :id OR updated_by_id = :id)
+                    ) AS has_users
+            SQL,
+            ['id' => $id],
+        );
 
-        $this->createQueryBuilder('u')
-            ->update()
-            ->set('u.createdBy', ':null')
-            ->where('u.createdBy = :user')
-            ->setParameter('null', null)
-            ->setParameter('user', $user)
-            ->getQuery()
-            ->execute();
-
-        $this->createQueryBuilder('u')
-            ->update()
-            ->set('u.updatedBy', ':null')
-            ->where('u.updatedBy = :user')
-            ->setParameter('null', null)
-            ->setParameter('user', $user)
-            ->getQuery()
-            ->execute();
-
-        if ($softDeleteableEnabled) {
-            $filters->enable('softdeleteable');
+        if ($row !== false) {
+            if (!empty($row['has_documents'])) {
+                $blockers[] = 'документы';
+            }
+            if (!empty($row['has_inventory'])) {
+                $blockers[] = 'имущество или права склада';
+            }
+            if (!empty($row['has_posts'])) {
+                $blockers[] = 'новости или комментарии';
+            }
+            if (!empty($row['has_ack'])) {
+                $blockers[] = 'документы ознакомления';
+            }
+            if (!empty($row['has_analytics'])) {
+                $blockers[] = 'отчёты аналитики';
+            }
+            if (!empty($row['has_files'])) {
+                $blockers[] = 'файлы или группы файлов';
+            }
+            if (!empty($row['has_users'])) {
+                $blockers[] = 'связанные сотрудники';
+            }
         }
 
-        $em->remove($user);
-        $em->flush();
-
-        return true;
+        return $blockers;
     }
 
     /**
-     * Найти активного (не удалённого и не уволенного) пользователя по ID.
+     * Жёсткое удаление пользователя, если на него нет ни одной бизнес-ссылки.
+     *
+     * @return array{deleted: bool, notFound?: bool, blockers?: list<string>}
+     */
+    public function hardDelete(int $id): array
+    {
+        $user = $this->find($id);
+        if (!$user instanceof User) {
+            return ['deleted' => false, 'notFound' => true];
+        }
+
+        $blockers = $this->findDeletionBlockers($user);
+        if ($blockers !== []) {
+            return ['deleted' => false, 'blockers' => $blockers];
+        }
+
+        $em = $this->getEntityManager();
+        $login = $user->getLogin();
+
+        try {
+            $em->remove($user);
+            $em->flush();
+        } catch (ForeignKeyConstraintViolationException) {
+            return ['deleted' => false, 'blockers' => ['связанные записи в базе данных']];
+        }
+
+        if ($login !== null && $login !== '') {
+            $em->getConnection()->executeStatement(
+                'DELETE FROM refresh_tokens WHERE username = :username',
+                ['username' => $login],
+            );
+        }
+
+        return ['deleted' => true];
+    }
+
+    /**
+     * Найти активного (не уволенного) пользователя по ID.
      *
      * @param int $id
      * @return User|null
@@ -326,7 +405,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
     }
 
     /**
-     * Найти пользователя по логину (исключая soft deleted).
+     * Найти пользователя по логину.
      * Используется для валидации уникальности UniqueEntity.
      * При редактировании исключает текущего пользователя из проверки.
      *

@@ -4,6 +4,7 @@ namespace App\Repository\Organization;
 
 use App\Entity\Organization\Organization;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -17,8 +18,8 @@ class OrganizationRepository extends ServiceEntityRepository
     }
 
     /**
-     * Найти организацию по полному названию (исключая soft deleted)
-     * Используется для валидации уникальности с учетом soft delete
+     * Найти организацию по полному названию.
+     * Используется для валидации уникальности.
      *
      * @param array<string, mixed> $criteria Массив критериев (ключ 'fullName' содержит полное название)
      * @param Organization|null $excludeOrganization Организация, которую нужно исключить из проверки (для редактирования)
@@ -147,27 +148,78 @@ class OrganizationRepository extends ServiceEntityRepository
     }
 
     /**
-     * Удаляет организацию по id (soft delete).
-     * У дочерних организаций сбрасывает родителя (parent = null), чтобы они стали корневыми.
+     * Проверяет, есть ли привязки, запрещающие физическое удаление организации.
      *
-     * @return bool true, если организация найдена и удалена, false если не найдена
+     * @return list<string> Человекочитаемый список причин (пусто = можно удалять)
      */
-    public function deleteById(int $id): bool
+    public function findDeletionBlockers(int $id): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $row = $conn->fetchAssociative(
+            <<<'SQL'
+                SELECT
+                    EXISTS (SELECT 1 FROM "user" WHERE organization_id = :id) AS has_users,
+                    EXISTS (SELECT 1 FROM organization WHERE parent_id = :id) AS has_children,
+                    EXISTS (SELECT 1 FROM document WHERE organization_creator_id = :id) AS has_documents,
+                    (
+                        EXISTS (SELECT 1 FROM inventory_nomenclature_item WHERE organization_id = :id)
+                        OR EXISTS (SELECT 1 FROM inventory_upd WHERE organization_id = :id)
+                    ) AS has_inventory,
+                    EXISTS (SELECT 1 FROM inventory_access WHERE organization_id = :id) AS has_inventory_access
+            SQL,
+            ['id' => $id],
+        );
+
+        if ($row === false) {
+            return [];
+        }
+
+        $blockers = [];
+        if (!empty($row['has_users'])) {
+            $blockers[] = 'сотрудники';
+        }
+        if (!empty($row['has_children'])) {
+            $blockers[] = 'дочерние подразделения';
+        }
+        if (!empty($row['has_documents'])) {
+            $blockers[] = 'документы';
+        }
+        if (!empty($row['has_inventory'])) {
+            $blockers[] = 'имущество или УПД';
+        }
+        if (!empty($row['has_inventory_access'])) {
+            $blockers[] = 'права доступа к складу';
+        }
+
+        return $blockers;
+    }
+
+    /**
+     * Жёсткое удаление организации, если на неё нет ни одной ссылки.
+     *
+     * @return array{deleted: bool, notFound?: bool, blockers?: list<string>}
+     */
+    public function deleteById(int $id): array
     {
         $organization = $this->find($id);
         if (!$organization instanceof Organization) {
-            return false;
+            return ['deleted' => false, 'notFound' => true];
+        }
+
+        $blockers = $this->findDeletionBlockers($id);
+        if ($blockers !== []) {
+            return ['deleted' => false, 'blockers' => $blockers];
         }
 
         $em = $this->getEntityManager();
-        foreach ($organization->getChildOrganizations() as $child) {
-            $child->setParent(null);
+        try {
+            $em->remove($organization);
+            $em->flush();
+        } catch (ForeignKeyConstraintViolationException) {
+            return ['deleted' => false, 'blockers' => ['связанные записи в базе данных']];
         }
 
-        $em->remove($organization);
-        $em->flush();
-
-        return true;
+        return ['deleted' => true];
     }
 
     /**
