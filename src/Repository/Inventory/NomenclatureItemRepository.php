@@ -217,9 +217,13 @@ class NomenclatureItemRepository extends ServiceEntityRepository
      *
      * @return array<int, array{total: int, assigned: int}> ключ — id вида
      */
-    public function countGroupedByNomenclature(): array
+    public function countGroupedByNomenclature(?array $nomenclatureIds = null): array
     {
-        $rows = $this->createQueryBuilder('i')
+        if ($nomenclatureIds === []) {
+            return [];
+        }
+
+        $qb = $this->createQueryBuilder('i')
             ->select(
                 'IDENTITY(i.nomenclature) AS nomenclatureId',
                 'COUNT(i.id) AS total',
@@ -227,12 +231,15 @@ class NomenclatureItemRepository extends ServiceEntityRepository
             )
             ->andWhere('i.status <> :writtenOff')
             ->setParameter('writtenOff', ItemStatus::WRITTEN_OFF)
-            ->groupBy('i.nomenclature')
-            ->getQuery()
-            ->getArrayResult();
+            ->groupBy('i.nomenclature');
+
+        if ($nomenclatureIds !== null) {
+            $qb->andWhere('IDENTITY(i.nomenclature) IN (:ids)')
+                ->setParameter('ids', $nomenclatureIds);
+        }
 
         $counts = [];
-        foreach ($rows as $row) {
+        foreach ($qb->getQuery()->getArrayResult() as $row) {
             $counts[(int) $row['nomenclatureId']] = [
                 'total' => (int) $row['total'],
                 'assigned' => (int) $row['assigned'],

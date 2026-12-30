@@ -7,44 +7,29 @@ namespace App\Service\Analytics;
 use App\Repository\Analytics\AnalyticsReportRepository;
 use App\Repository\Analytics\AnalyticsReportValueRepository;
 
-/**
- * Формирует данные отчётов «Абонентский отдел» в виде:
- *   { availableWeeks: [{ startDate, endDate }], weeks: [{ startDate, endDate, reports: [...] }] }
- *
- * Структура идентична CitizenAppealsReportTreeService — отличается только категория метрик
- * (analytics_metrics.category = 'clients_department'). Иерархия строится по
- * analytics_board_version_metrics.parent_id.
- */
-final class ClientsDepartmentReportTreeService
+final class WeeklyReportTreeService
 {
-    private const CATEGORY = 'clients_department';
-
     public function __construct(
         private readonly AnalyticsReportValueRepository $reportValueRepo,
         private readonly AnalyticsReportRepository $reportRepo,
     ) {
     }
 
-    /**
-     * @return array{
-     *     availableWeeks: list<array{startDate: string, endDate: string}>,
-     *     weeks: list<array{startDate: string, endDate: string, reports: list<array<string, mixed>>}>
-     * }
-     */
     public function buildWeeks(
+        string $category,
         ?string $from = null,
         ?string $to = null,
         ?int $limit = null,
         int $offset = 0,
     ): array {
         $availableWeeks = $this->reportRepo->findAvailableWeeksByCategory(
-            self::CATEGORY,
+            $category,
             $from,
             $to,
         );
 
         $rows = $this->reportValueRepo->findReportsWithMetricTree(
-            self::CATEGORY,
+            $category,
             $from,
             $to,
             $limit,
@@ -79,16 +64,9 @@ final class ClientsDepartmentReportTreeService
         return ['availableWeeks' => $availableWeeks, 'weeks' => $weeks];
     }
 
-    /**
-     * @param list<array<string, mixed>> $rows
-     *
-     * @return list<array<string, mixed>>
-     */
     private function buildTree(array $rows): array
     {
-        /** @var array<int, array<string, mixed>> $nodes */
         $nodes = [];
-        /** @var array<int, list<int>> $childrenByParent */
         $childrenByParent = [];
 
         foreach ($rows as $row) {
@@ -96,8 +74,7 @@ final class ClientsDepartmentReportTreeService
 
             $valueJson = $row['value_json'];
             if (is_string($valueJson) && $valueJson !== '') {
-                $decoded = json_decode($valueJson, true);
-                $valueJson = $decoded !== null ? $decoded : null;
+                $valueJson = json_decode($valueJson, true);
             }
 
             $nodes[$vmId] = [

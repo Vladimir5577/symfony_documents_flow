@@ -240,10 +240,10 @@ Query-параметры:
 7. СВЯЗАННЫЕ ФАЙЛЫ
 --------------------------------------------------------------------------------
 
-  Контроллер : src/Controller/SpaApi/Analytics/MechanicsAnalyticsController.php
-               методы reports() и reportsList()
-  Сервис     : src/Service/Analytics/MechanicsReportTreeService.php
-               методы buildWeeks() и getAllReports()
+  Контроллер : src/Controller/SpaApi/Analytics/WeeklyReportsController.php
+               метод __invoke()
+  Сервис     : src/Service/Analytics/WeeklyReportTreeService.php
+               метод buildWeeks()
   Репозитории: src/Repository/Analytics/AnalyticsReportValueRepository.php
                (findReportsWithMetricTree — общий, используется для дерева метрик)
                src/Repository/Analytics/AnalyticsReportRepository.php
