@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Controller\SpaApi\Rest;
 
-use App\Entity\Rest\RestGameScore;
 use App\Entity\User\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -17,107 +16,147 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 #[Route('/spa/api/rest/leaderboard')]
 final class RestLeaderboardController extends AbstractController
 {
-    private const TOP = 10;
+    private const TOP_LIMIT = 10;
     private const DEFAULT_GAME = 'zuma';
-    private const BLOCK_BLAST = 'block-blast';
-    private const SINGULARITY = 'singularity';
-    private const BASTION = 'bastion';
+    private const MAX_SCORE = 2147483647;
 
-    public function __construct(private readonly EntityManagerInterface $em)
+    private const SERVER_RATED_GAMES = [
+        'backgammon',
+        'hate',
+    ];
+
+    private const HIGH_SCORE_GAMES = [
+        'tetris',
+        'block-blast',
+        'singularity',
+        'kopatel',
+        'bastion',
+        'zuma',
+    ];
+
+    public function __construct(private readonly EntityManagerInterface $entityManager)
     {
     }
 
     #[Route('', name: 'spa_api_rest_leaderboard_list', methods: ['GET'])]
     public function list(Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        $game = $this->resolveGame($request->query->getString('game'));
-
-        $result = ['items' => $this->topItems($game)];
-        if ($game === 'backgammon' || $game === self::BLOCK_BLAST || $game === self::SINGULARITY || $game === self::BASTION) {
-            $result['personal'] = $this->personalScore($user, $game);
+        $resolvedGame = $this->resolveGame($request->query->getString('game'));
+        if ($resolvedGame === null) {
+            return $this->json(['error' => 'invalid_game'], Response::HTTP_BAD_REQUEST);
         }
 
-        return $this->json($result);
+        return $this->json(
+            [
+                'items' => $this->readTopScores($resolvedGame),
+                'personal' => $this->readPersonalScore($user, $resolvedGame),
+            ],
+            headers: ['Cache-Control' => 'private, no-store'],
+        );
     }
 
     #[Route('', name: 'spa_api_rest_leaderboard_submit', methods: ['POST'])]
     public function submit(Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        $data = $request->toArray();
-        $game = $this->resolveGame(isset($data['game']) && is_string($data['game']) ? $data['game'] : '');
-        if ($game === 'backgammon' || $game === self::BASTION) {
+        $requestPayload = $request->toArray();
+        $rawGame = isset($requestPayload['game']) && is_string($requestPayload['game'])
+            ? $requestPayload['game']
+            : '';
+        $resolvedGame = $this->resolveGame($rawGame);
+        if ($resolvedGame === null) {
+            return $this->json(['error' => 'invalid_game'], Response::HTTP_BAD_REQUEST);
+        }
+
+        if (in_array($resolvedGame, self::SERVER_RATED_GAMES, true)) {
             return $this->json(['error' => 'rating_calculated_by_server'], Response::HTTP_BAD_REQUEST);
         }
-        if ($game === 'tetris' || $game === self::BLOCK_BLAST || $game === self::SINGULARITY) {
-            $score = $data['score'] ?? null;
-            if (!is_int($score) || $score < 0 || $score > 2147483647) {
-                return $this->json(['error' => 'invalid_score'], Response::HTTP_BAD_REQUEST);
-            }
-            $newRecord = $this->em->getConnection()->executeStatement(
+
+        $submittedScore = $requestPayload['score'] ?? null;
+        if (!is_int($submittedScore) || $submittedScore < 0 || $submittedScore > self::MAX_SCORE) {
+            return $this->json(['error' => 'invalid_score'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $userId = $user->getId();
+        if ($userId === null) {
+            return $this->json(['error' => 'unauthorized'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        $isNewRecord = false;
+        if ($submittedScore > 0) {
+            $isNewRecord = $this->entityManager->getConnection()->executeStatement(
                 'INSERT INTO rest_game_score (user_id, game, score, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT (user_id, game) DO UPDATE SET score = EXCLUDED.score, updated_at = EXCLUDED.updated_at
                 WHERE rest_game_score.score < EXCLUDED.score',
-                [$user->getId(), $game, $score],
+                [$userId, $resolvedGame, $submittedScore],
             ) > 0;
-
-            $result = ['items' => $this->topItems($game), 'newRecord' => $newRecord];
-            if ($game === self::BLOCK_BLAST || $game === self::SINGULARITY) {
-                $result['personal'] = $this->personalScore($user, $game);
-            }
-
-            return $this->json($result);
         }
-        if (!array_key_exists('score', $data) || !is_numeric($data['score'])) {
-            return $this->json(['error' => 'invalid_score'], Response::HTTP_BAD_REQUEST);
-        }
-        $score = (int) $data['score'];
 
-
-        $repo = $this->em->getRepository(RestGameScore::class);
-        $row = $repo->findOneBy(['user' => $user, 'game' => $game]);
-        $newRecord = false;
-        if ($row === null) {
-            $this->em->persist(new RestGameScore($user, $game, $score));
-        } elseif ($score > $row->getScore()) {
-            $row->setScore($score);
-            $newRecord = true;
-        }
-        $this->em->flush();
-
-        return $this->json([
-            'items' => $this->topItems($game),
-            'newRecord' => $newRecord,
-        ]);
+        return $this->json(
+            [
+                'items' => $this->readTopScores($resolvedGame),
+                'newRecord' => $isNewRecord,
+                'personal' => $this->readPersonalScore($user, $resolvedGame),
+            ],
+            headers: ['Cache-Control' => 'private, no-store'],
+        );
     }
 
-    private function personalScore(User $user, string $game): ?int
+    private function readPersonalScore(User $user, string $game): ?int
     {
-        return $this->em->getRepository(RestGameScore::class)
-            ->findOneBy(['user' => $user, 'game' => $game])?->getScore();
-    }
+        $userId = $user->getId();
+        if ($userId === null) {
+            return null;
+        }
 
-    /** @return list<array{name: string, score: int}> */
-    private function topItems(string $game): array
-    {
-        /** @var RestGameScore[] $rows */
-        $rows = $this->em->getRepository(RestGameScore::class)->findBy(
-            ['game' => $game],
-            ['score' => 'DESC'],
-            self::TOP,
+        $scoreValue = $this->entityManager->getConnection()->fetchOne(
+            'SELECT score FROM rest_game_score WHERE user_id = ? AND game = ?',
+            [$userId, $game],
         );
 
-        return array_map(static function (RestGameScore $row): array {
-            $u = $row->getUser();
-            $name = trim($u->getLastname() . ' ' . $u->getFirstname()) ?: ($u->getLogin() ?? (string) $u->getId());
+        return $scoreValue === false ? null : (int) $scoreValue;
+    }
 
-            return ['name' => $name, 'score' => $row->getScore()];
+    private function readTopScores(string $game): array
+    {
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT s.score, u.id, u.lastname, u.firstname, u.login
+            FROM rest_game_score s
+            INNER JOIN "user" u ON u.id = s.user_id
+            WHERE s.game = ?
+            ORDER BY s.score DESC, s.updated_at ASC
+            LIMIT ' . self::TOP_LIMIT,
+            [$game],
+        );
+
+        return array_map(static function (array $row): array {
+            $fullName = trim(((string) ($row['lastname'] ?? '')) . ' ' . ((string) ($row['firstname'] ?? '')));
+            $displayName = $fullName !== ''
+                ? $fullName
+                : ((string) ($row['login'] ?? '') ?: (string) $row['id']);
+
+            return [
+                'name' => $displayName,
+                'score' => (int) $row['score'],
+            ];
         }, $rows);
     }
 
-    private function resolveGame(string $game): string
+    private function resolveGame(string $requestedGame): ?string
     {
-        $game = trim($game);
+        $normalized = trim($requestedGame);
+        if ($normalized === '') {
+            return self::DEFAULT_GAME;
+        }
+        if ($normalized === 'frog') {
+            $normalized = 'zuma';
+        }
+        if (
+            in_array($normalized, self::SERVER_RATED_GAMES, true)
+            || in_array($normalized, self::HIGH_SCORE_GAMES, true)
+        ) {
+            return $normalized;
+        }
 
-        return $game !== '' ? $game : self::DEFAULT_GAME;
+        return null;
     }
 }
