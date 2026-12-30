@@ -22,7 +22,6 @@ final class RestLeaderboardController extends AbstractController
 
     private const SERVER_RATED_GAMES = [
         'backgammon',
-        'hate',
     ];
 
     private const HIGH_SCORE_GAMES = [
@@ -30,7 +29,6 @@ final class RestLeaderboardController extends AbstractController
         'block-blast',
         'singularity',
         'kopatel',
-        'bastion',
         'zuma',
     ];
 
