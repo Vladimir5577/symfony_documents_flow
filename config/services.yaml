@@ -17,7 +17,6 @@ parameters:
     private_upload_dir_documents_comments: '%env(resolve:PRIVATE_UPLOAD_DIR_DOCUMENTS_COMMENTS)%'
     private_upload_dir_posts: '%env(resolve:PRIVATE_UPLOAD_DIR_POSTS)%'
     private_upload_dir_users: '%env(resolve:PRIVATE_UPLOAD_DIR_USERS)%'
-    private_upload_dir_chats: '%env(resolve:PRIVATE_UPLOAD_DIR_CHATS)%'
     # закупки на диске больше не хранятся — вложения уехали в MinIO
 
     # Тот же секрет, что ONLYOFFICE_JWT_SECRET у контейнера. Пусто — подписи нет.
